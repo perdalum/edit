@@ -2,6 +2,30 @@
 
 Edit is a native plain-text editor for macOS 14 or later, written in Swift with AppKit. Use it for notes, Markdown, Org files, CSV and TSV data, or any other plain-text file, including files without an extension.
 
+## Terminal typing experiment
+
+Try **View → Terminal Font → Glass TTY VT220 (20 pt)** with **View → Editor Theme → Dark**. Then enable **View → Typewriter Scrolling** and choose **Terminal Tick** in **Edit → Settings… → Keyboard Sound**. Each feature works independently. New windows start with the regular font and scrolling behavior. Sound starts off.
+
+### Compare the fonts
+
+| Preset | What to look for |
+| --- | --- |
+| [Glass TTY VT220](https://caglrc.cc/glasstty/) at 20 pt | The author traced the [rendered VT220 ROM glyphs](https://vt100.net/dec/vt220/glyphs). At 100% zoom, 80 characters occupy 800 points before margins. Try 200% to see the scan lines. |
+| [Matrix Mono Raster](https://friedorange.github.io/MatrixSans/) at 20 pt | Wider letters and a 5×7 grid reminiscent of the [MINI-TEC 2402](https://www.bitsavers.org/pdf/tec/3154-02_MINI-Tek_DATA-SCREEN_Terminals_Product_Description_Manual_Dec78.pdf). Try this for a broader range of mathematical symbols. |
+| [VT323](https://fonts.google.com/specimen/VT323) at 24 pt | A narrower, more solid design based on the DEC VT320. |
+
+Try the same text in two windows, for example `Rødgrød med fløde   ÆØÅ æøå   0O 1lI   []{}   π ≤ ∑`. macOS substitutes another font for missing characters, which can affect column alignment.
+
+A preset selects the window’s monospaced font. **⇧⌘M** switches between the preset and proportional text. Choose **View → Terminal Font → Use Settings** to return to the configured monospaced font. Presets leave print fonts and the font settings in other windows unchanged. If a separate family named **VT220 ROM** is installed, it also appears in the menu.
+
+### Keyboard sound
+
+Choose **Terminal Tick** for a short electronic click or **Mechanical** for separate key, Space, Return and Delete sounds. Adjust the volume and press **Test** to hear a sample. The setting applies to all document windows. Command and Control shortcuts, navigation keys and key repeats stay silent. The app handles key-down events only in its own editable document views. The five audio clips were synthesized for this experiment.
+
+### Typewriter scrolling
+
+This window option keeps the visual line containing the insertion point in the middle of the editor. It follows soft wraps and adds enough space to center the first and last lines, including a blank line after Return. The extra space is purely visual. Scroll freely to read, then type or move the caret to resume centering. Selecting text, including an Option-drag block, suspends centering.
+
 ## Editing
 
 Hold **Option** and drag across several lines to select a rectangular block. The selection follows the visible width of the text in either font mode. Switch to a monospaced font to line up character columns.
@@ -58,4 +82,4 @@ See the [changelog](CHANGELOG.md) for release history.
 
 ## License
 
-Edit is available under the [MIT License](LICENSE).
+Edit is available under the [MIT License](LICENSE). The bundled fonts are registered only within Edit. [Glass TTY VT220](https://github.com/svofski/glasstty) is supplied under the [Unlicense](Sources/Fonts/LICENSE-GlassTTY.txt). [Matrix Mono Raster 1.820](https://github.com/FriedOrange/MatrixSans/releases/tag/v1.820) and [VT323](https://github.com/google/fonts/tree/main/ofl/vt323) include their own SIL Open Font License notices for [Matrix Mono](Sources/Fonts/LICENSE-MatrixMono.txt) and [VT323](Sources/Fonts/LICENSE-VT323.txt).
