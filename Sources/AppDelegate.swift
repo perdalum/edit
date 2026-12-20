@@ -20,6 +20,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     func applicationWillFinishLaunching(_ notification: Notification) {
         TerminalFonts.register()
+        KeyboardPlayer.shared.prepare(Preferences.shared.keyboardSound)
         documents = DocumentController()
         installMenus()
     }

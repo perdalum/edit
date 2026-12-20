@@ -3,6 +3,14 @@ import AppKit
 final class EditorTextView: NSTextView {
     var newline = "\n"
 
+    override func keyDown(with event: NSEvent) {
+        let prefs = Preferences.shared
+        if isEditable, let sample = prefs.keyboardSound.sample(for: event) {
+            KeyboardPlayer.shared.play(sample, volume: prefs.keyboardVolume)
+        }
+        super.keyDown(with: event)
+    }
+
     override func insertNewline(_ sender: Any?) {
         if newline == "\n" {
             super.insertNewline(sender)

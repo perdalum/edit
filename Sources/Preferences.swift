@@ -21,6 +21,16 @@ final class Preferences {
     init(defaults: UserDefaults = .standard) { self.defaults = defaults }
     private func notify() { NotificationCenter.default.post(name: Self.changed, object: self) }
 
+    var keyboardSound: KeyboardSound {
+        get { KeyboardSound(rawValue: defaults.string(forKey: "keyboardSound") ?? "") ?? .off }
+        set { defaults.set(newValue.rawValue, forKey: "keyboardSound") }
+    }
+
+    var keyboardVolume: Float {
+        get { defaults.object(forKey: "keyboardVolume") as? Float ?? 0.25 }
+        set { defaults.set(min(1, max(0, newValue)), forKey: "keyboardVolume") }
+    }
+
     var theme: EditorTheme {
         get { EditorTheme(rawValue: defaults.string(forKey: "theme") ?? "") ?? .system }
         set { defaults.set(newValue.rawValue, forKey: "theme"); notify() }

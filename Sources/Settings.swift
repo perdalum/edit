@@ -4,6 +4,9 @@ final class SettingsController: NSWindowController {
     private let prefs = Preferences.shared
     private var fontMenus = [FontMode: NSPopUpButton]()
     private var sizeMenus = [FontMode: NSComboBox]()
+    private let sounds = NSPopUpButton()
+    private let volume = NSSlider()
+    private let previewSound = NSButton(title: "Test", target: nil, action: nil)
     private var wells: [NSColorWell] = []
     private var previews: [NSTextField] = []
 
@@ -54,6 +57,25 @@ final class SettingsController: NSWindowController {
         divider.widthAnchor.constraint(equalToConstant: 400).isActive = true
         content.addArrangedSubview(divider)
         content.setCustomSpacing(16, after: divider)
+        content.addArrangedSubview(heading("Keyboard Sound"))
+        sounds.addItems(withTitles: KeyboardSound.allCases.map(\.rawValue))
+        sounds.setAccessibilityLabel("Keyboard sound")
+        sounds.selectItem(withTitle: prefs.keyboardSound.rawValue)
+        sounds.target = self
+        sounds.action = #selector(updateSound(_:))
+        volume.setAccessibilityLabel("Keyboard volume")
+        volume.minValue = 0
+        volume.maxValue = 1
+        volume.floatValue = prefs.keyboardVolume
+        volume.target = self
+        volume.action = #selector(updateSound(_:))
+        volume.widthAnchor.constraint(equalToConstant: 104).isActive = true
+        previewSound.target = self
+        previewSound.action = #selector(testSound(_:))
+        previewSound.setAccessibilityLabel("Test keyboard sound")
+        let row = NSStackView(views: [sounds, NSTextField(labelWithString: "Volume"), volume, previewSound])
+        content.addArrangedSubview(row)
+        content.setCustomSpacing(16, after: row)
         content.addArrangedSubview(heading("Editor Colors"))
         let cards = NSStackView()
         cards.spacing = 16
@@ -105,7 +127,27 @@ final class SettingsController: NSWindowController {
         return field
     }
 
+    @objc private func updateSound(_ sender: NSControl) {
+        if sender === sounds, let style = KeyboardSound(rawValue: sounds.titleOfSelectedItem ?? "") {
+            prefs.keyboardSound = style
+            KeyboardPlayer.shared.prepare(style)
+        } else if sender === volume {
+            prefs.keyboardVolume = volume.floatValue
+        }
+        refreshSoundControls()
+    }
+
+    @objc private func testSound(_ sender: Any?) {
+        KeyboardPlayer.shared.play(prefs.keyboardSound == .terminal ? .terminal : .key, volume: prefs.keyboardVolume)
+    }
+
+    private func refreshSoundControls() {
+        volume.isEnabled = prefs.keyboardSound != .off
+        previewSound.isEnabled = volume.isEnabled && prefs.keyboardVolume > 0
+    }
+
     private func refresh() {
+        refreshSoundControls()
         for mode in FontMode.allCases {
             let font = prefs.font(mode)
             let menu = fontMenus[mode]!
