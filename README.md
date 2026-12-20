@@ -55,3 +55,7 @@ xcodebuild -project Edit.xcodeproj -scheme Edit -destination 'platform=macOS' \
 ```
 
 See the [changelog](CHANGELOG.md) for release history.
+
+## License
+
+Edit is available under the [MIT License](LICENSE).
