@@ -29,6 +29,7 @@ final class EditorWindowController: NSWindowController, NSTextViewDelegate, NSTo
     private(set) var textZoom: CGFloat = 1
     private var pinchStartZoom: CGFloat = 1
     private(set) var fontMode = FontMode.proportional
+    private var terminalFont: NSFont?
     private(set) var columnWidth = 680.0
     private(set) var fullWidth = false
     private(set) var wrapsLines = true
@@ -223,7 +224,7 @@ final class EditorWindowController: NSWindowController, NSTextViewDelegate, NSTo
     }
 
     private func applyFont() {
-        let base = preferences.font(fontMode)
+        let base = (fontMode == .monospaced ? terminalFont : nil) ?? preferences.font(fontMode)
         let font = textZoom == 1 ? base : NSFontManager.shared.convert(base, toSize: base.pointSize * textZoom)
         if textView.font != font { textView.font = font }
     }
@@ -302,6 +303,15 @@ final class EditorWindowController: NSWindowController, NSTextViewDelegate, NSTo
                                          height: CGFloat.greatestFiniteMagnitude)
         container.widthTracksTextView = wrapsLines
         textView.sizeToFit()
+    }
+
+    @objc func chooseTerminalFont(_ sender: NSMenuItem) {
+        keepingPlace {
+            terminalFont = sender.representedObject as? NSFont
+            if terminalFont != nil { fontMode = .monospaced }
+            refreshDisplay()
+        }
+        window?.invalidateRestorableState()
     }
 
     @objc func toggleFont(_ sender: Any?) {
@@ -478,6 +488,8 @@ final class EditorWindowController: NSWindowController, NSTextViewDelegate, NSTo
         case #selector(increaseTextZoom(_:)): return textZoom < Self.zoomSteps.last!
         case #selector(decreaseTextZoom(_:)): return textZoom > Self.zoomSteps.first!
         case #selector(chooseTextZoom(_:)): item.state = CGFloat(item.tag) / 100 == textZoom ? .on : .off
+        case #selector(chooseTerminalFont(_:)):
+            item.state = (item.representedObject as? NSFont) == terminalFont ? .on : .off
         case #selector(toggleFont(_:)): item.state = fontMode == .monospaced ? .on : .off
         case #selector(toggleWrap(_:)): item.state = wrapsLines ? .on : .off
         case #selector(showWidth(_:)): return isFullScreen
@@ -495,6 +507,7 @@ final class EditorWindowController: NSWindowController, NSTextViewDelegate, NSTo
     override func encodeRestorableState(with coder: NSCoder) {
         super.encodeRestorableState(with: coder)
         coder.encode(fontMode == .monospaced, forKey: "Edit.mono")
+        if let terminalFont { coder.encode(terminalFont.fontName, forKey: "Edit.terminalFont") }
         coder.encode(Double(textZoom), forKey: "Edit.zoom")
         coder.encode(columnWidth, forKey: "Edit.width")
         coder.encode(fullWidth, forKey: "Edit.full")
@@ -504,6 +517,10 @@ final class EditorWindowController: NSWindowController, NSTextViewDelegate, NSTo
         super.restoreState(with: coder)
         guard coder.containsValue(forKey: "Edit.width") else { return }
         fontMode = coder.decodeBool(forKey: "Edit.mono") ? .monospaced : .proportional
+        if coder.containsValue(forKey: "Edit.terminalFont"),
+           let name = coder.decodeObject(of: NSString.self, forKey: "Edit.terminalFont") as? String {
+            terminalFont = TerminalFonts.presets.first { $0.fontName == name }
+        }
         wrapsLines = coder.decodeBool(forKey: "Edit.wrap")
         if coder.containsValue(forKey: "Edit.zoom") { setTextZoom(CGFloat(coder.decodeDouble(forKey: "Edit.zoom"))) }
         columnWidth = min(Self.maximumWidth, max(Self.minimumWidth, coder.decodeDouble(forKey: "Edit.width")))

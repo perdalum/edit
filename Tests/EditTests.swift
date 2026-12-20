@@ -206,6 +206,40 @@ final class EditTests: XCTestCase {
 
     }
 
+    func testTerminalPresetsAreLocalToEachWindow() throws {
+        let sample = "ÆØÅ æøå 0O 1lI"
+        let (first, editor) = try openWindow(sample)
+        let (second, other) = try openWindow(sample)
+        defer { first.close(); second.close() }
+        other.toggleFont(nil)
+        let configured = Preferences.shared.font(.monospaced)
+        let range = NSRange(location: 1, length: 3)
+        editor.textView.setSelectedRange(range)
+        let view = try XCTUnwrap(NSApp.mainMenu?.item(withTitle: "View")?.submenu)
+        let menu = try XCTUnwrap(view.item(withTitle: "Terminal Font")?.submenu)
+        for family in ["Glass TTY VT220", "Matrix Mono Raster", "VT323"] {
+            let item = try XCTUnwrap(menu.items.first { $0.title.hasPrefix(family) })
+            XCTAssertTrue(editor.textView.tryToPerform(try XCTUnwrap(item.action), with: item))
+            let font = try XCTUnwrap(editor.textView.font)
+            XCTAssertEqual(font.familyName, family)
+            XCTAssertTrue(font.fontDescriptor.symbolicTraits.contains(.monoSpace))
+            XCTAssertTrue(sample.unicodeScalars.allSatisfy { font.coveredCharacterSet.contains($0) })
+            XCTAssertEqual(editor.fontMode, .monospaced)
+            XCTAssertTrue(editor.validateMenuItem(item))
+            XCTAssertEqual(item.state, .on)
+            XCTAssertEqual(other.textView.font, configured)
+            editor.increaseTextZoom(nil)
+            XCTAssertEqual(editor.textView.font?.familyName, family)
+            XCTAssertGreaterThan(try XCTUnwrap(editor.textView.font).pointSize, font.pointSize)
+            editor.resetTextZoom(nil)
+        }
+        editor.chooseTerminalFont(try XCTUnwrap(menu.item(withTitle: "Use Settings")))
+        XCTAssertEqual(editor.textView.font, configured)
+        XCTAssertEqual(editor.textView.selectedRange(), range)
+        XCTAssertFalse(first.isDocumentEdited)
+        XCTAssertEqual(try first.data(ofType: "public.plain-text"), Data(sample.utf8))
+    }
+
     func testTextZoomCommandsAndWindowIndependence() throws {
         let value = "Keep this selection\n"
         let (first, editor) = try openWindow(value)

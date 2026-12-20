@@ -19,6 +19,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private let recent = NSMenu(title: "Open Recent")
 
     func applicationWillFinishLaunching(_ notification: Notification) {
+        TerminalFonts.register()
         documents = DocumentController()
         installMenus()
     }
@@ -139,6 +140,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
         let view = submenu("View", in: bar)
         add(view, "Use Monospaced Font", "toggleFont:", "m", [.shift, .command])
+        let terminal = submenu("Terminal Font", in: view)
+        add(terminal, "Use Settings", "chooseTerminalFont:")
+        terminal.addItem(.separator())
+        for font in TerminalFonts.presets {
+            let label = "\(font.familyName ?? font.fontName) (\(Int(font.pointSize)) pt)"
+            add(terminal, label, "chooseTerminalFont:").representedObject = font
+        }
         add(view, "Zoom In", "increaseTextZoom:", "+")
         let equalKey = add(view, "Zoom In", "increaseTextZoom:", "=")
         equalKey.isHidden = true
