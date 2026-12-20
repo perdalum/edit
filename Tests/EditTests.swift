@@ -1,0 +1,534 @@
+import AppKit
+import XCTest
+@testable import Edit
+
+@MainActor
+final class EditTests: XCTestCase {
+    private func openWindow(_ text: String) throws -> (PlainTextDocument, EditorWindowController) {
+        let doc = try XCTUnwrap(NSDocumentController.shared.makeUntitledDocument(ofType: "public.plain-text") as? PlainTextDocument)
+        try doc.read(from: Data(text.utf8), ofType: "public.plain-text")
+        doc.makeWindowControllers()
+        let editor = try XCTUnwrap(doc.windowControllers.first as? EditorWindowController)
+        editor.showWindow(nil)
+        editor.window?.makeKeyAndOrderFront(nil)
+        editor.window?.makeFirstResponder(editor.textView)
+        editor.window?.contentView?.layoutSubtreeIfNeeded()
+        editor.window?.displayIfNeeded()
+        RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.1))
+        return (doc, editor)
+    }
+
+    private func optionDrag(in view: NSTextView, from first: Int, to last: Int) throws {
+        let window = try XCTUnwrap(view.window)
+        func point(at index: Int) -> NSPoint {
+            let rect = view.firstRect(forCharacterRange: NSRange(location: index, length: 0), actualRange: nil)
+            return window.convertPoint(fromScreen: NSPoint(x: rect.minX + 0.1, y: rect.midY))
+        }
+        let start = point(at: first), end = point(at: last)
+        XCTAssertNotEqual(start.y, end.y)
+        let hit = try XCTUnwrap(window.contentView?.hitTest(start))
+        XCTAssertTrue(hit === view || hit.isDescendant(of: view))
+        let timestamp = ProcessInfo.processInfo.systemUptime
+        func event(_ type: NSEvent.EventType, _ pt: NSPoint, _ step: Int) -> NSEvent {
+            NSEvent.mouseEvent(with: type, location: pt, modifierFlags: .option,
+                               timestamp: timestamp + Double(step) / 120, windowNumber: window.windowNumber,
+                               context: nil, eventNumber: 100 + step, clickCount: 1,
+                               pressure: type == .leftMouseUp ? 0 : 1)!
+        }
+        // AppKit runs a nested tracking loop on mouse-down. Supply its drag/up events
+        // through the application queue, without moving the user's physical pointer.
+        for n in 1...8 {
+            let f = Double(n) / 8
+            NSApp.postEvent(event(.leftMouseDragged, NSPoint(x: start.x + (end.x - start.x) * f,
+                                                            y: start.y + (end.y - start.y) * f), n), atStart: false)
+        }
+        NSApp.postEvent(event(.leftMouseUp, end, 9), atStart: false)
+        view.mouseDown(with: event(.leftMouseDown, start, 0))
+    }
+
+    private func checkBlock(_ mode: FontMode) throws {
+        let original = "A|Wide|one\nA|Wide|two\nA|Wide|end"
+        let (doc, editor) = try openWindow(original)
+        defer { doc.close() }
+        let tv = editor.textView
+        if editor.fontMode != mode { editor.toggleFont(nil) }
+        XCTAssertEqual(tv.font?.fontDescriptor.symbolicTraits.contains(.monoSpace), mode == .monospaced)
+        try optionDrag(in: tv, from: 2, to: 28)
+        let expected = [2, 13, 24].map { NSRange(location: $0, length: 4) }
+        XCTAssertEqual(tv.selectedRanges.map(\.rangeValue), expected)
+        let board = NSPasteboard.withUniqueName()
+        defer { board.releaseGlobally() }
+        XCTAssertTrue(tv.writeSelection(to: board, types: tv.writablePasteboardTypes), "\(tv.writablePasteboardTypes)")
+        XCTAssertEqual(board.string(forType: .string), "Wide\nWide\nWide")
+        tv.deleteBackward(nil)
+        XCTAssertEqual(tv.string, "A||one\nA||two\nA||end")
+        XCTAssertEqual(doc.file.text, tv.string)
+        tv.breakUndoCoalescing()
+        doc.undoManager?.undo()
+        XCTAssertEqual(tv.string, original)
+        XCTAssertEqual(doc.file.text, original)
+    }
+
+    func testOptionDragProportional() throws { try checkBlock(.proportional) }
+    func testOptionDragMonospaced() throws { try checkBlock(.monospaced) }
+
+    func testRereadingIdenticalTextKeepsSelectionsAndScrollPosition() throws {
+        let text = (1...240).map { "Line \($0)\n" }.joined()
+        let (doc, editor) = try openWindow(text)
+        defer { doc.close() }
+        let view = editor.textView
+        let ranges = ["Line 12\n", "Line 15\n"].map { NSValue(range: (text as NSString).range(of: $0)) }
+        view.setSelectedRanges(ranges, affinity: .upstream, stillSelecting: false)
+        view.scrollRangeToVisible((text as NSString).range(of: "Line 200\n"))
+        let clip = try XCTUnwrap(view.enclosingScrollView?.contentView)
+        let origin = clip.bounds.origin
+        XCTAssertGreaterThan(origin.y, 0)
+        let affinity = view.selectionAffinity
+
+        // The on-disk encoding can change while the editor's text stays identical.
+        let bytes = Data([0xff, 0xfe]) + (try XCTUnwrap(text.data(using: .utf16LittleEndian)))
+        try doc.read(from: bytes, ofType: "public.plain-text")
+        XCTAssertEqual(view.selectedRanges, ranges)
+        XCTAssertEqual(view.selectionAffinity, affinity)
+        XCTAssertEqual(clip.bounds.origin, origin)
+        XCTAssertEqual(try doc.data(ofType: "public.plain-text"), bytes)
+        XCTAssertFalse(doc.isDocumentEdited)
+    }
+
+    func testExternalFileChangeKeepsCaretWithSurvivingText() async throws {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".txt")
+        let original = "first line\nword under the cursor\nlast line\n"
+        try Data(original.utf8).write(to: url)
+        defer { try? FileManager.default.removeItem(at: url) }
+        let (opened, _) = try await NSDocumentController.shared.openDocument(withContentsOf: url, display: true)
+        defer { opened.close() }
+        let doc = try XCTUnwrap(opened as? PlainTextDocument)
+        let view = try XCTUnwrap((doc.windowControllers.first as? EditorWindowController)?.textView)
+        XCTAssertEqual(view.selectedRange(), NSRange(location: 0, length: 0))
+        let caret = (original as NSString).range(of: "cursor").location
+        view.setSelectedRange(NSRange(location: caret, length: 0))
+        let prefix = "A new line 🍎\n"
+        let updated = prefix + original
+        try await Task.detached {
+            var error: NSError?
+            var result: Result<Void, Error>?
+            NSFileCoordinator().coordinate(writingItemAt: url, options: .forReplacing, error: &error) { destination in
+                result = Result { try Data(updated.utf8).write(to: destination, options: .atomic) }
+            }
+            if let error { throw error }
+            try XCTUnwrap(result).get()
+        }.value
+        for _ in 0..<100 where view.string != updated {
+            try await Task.sleep(nanoseconds: 50_000_000)
+        }
+        XCTAssertEqual(view.string, updated)
+        XCTAssertEqual(view.selectedRange(), NSRange(location: caret + prefix.utf16.count, length: 0))
+        XCTAssertFalse(doc.isDocumentEdited)
+    }
+
+    func testReloadKeepsViewportAndSelectionsWhenLinesMove() throws {
+        let text = (1...240).map { "Line \($0)\n" }.joined()
+        let (doc, editor) = try openWindow(text)
+        defer { doc.close() }
+        let view = editor.textView
+        let selected = ["Line 12", "Line 15"]
+        func ranges(in text: String) -> [NSValue] {
+            selected.map { NSValue(range: (text as NSString).range(of: $0)) }
+        }
+        func visibleText() -> NSString {
+            let rect = view.visibleRect.offsetBy(dx: -view.textContainerOrigin.x, dy: -view.textContainerOrigin.y)
+            let layout = view.layoutManager!
+            let glyphs = layout.glyphRange(forBoundingRect: rect, in: view.textContainer!)
+            let range = layout.characterRange(forGlyphRange: glyphs, actualGlyphRange: nil)
+            return (view.string as NSString).substring(with: range) as NSString
+        }
+        view.selectedRanges = ranges(in: text)
+        view.scrollRangeToVisible((text as NSString).range(of: "Line 180\n"))
+        let visible = visibleText()
+        XCTAssertTrue(visible.contains("Line 180"))
+
+        let updated = String(repeating: "Inserted 👋🏽\n", count: 15) + text
+        try doc.read(from: Data(updated.utf8), ofType: "public.plain-text")
+        XCTAssertEqual(view.selectedRanges, ranges(in: updated))
+        XCTAssertEqual(visibleText(), visible)
+
+        try doc.read(from: Data(), ofType: "public.plain-text")
+        XCTAssertEqual(view.selectedRanges, [NSValue(range: NSRange(location: 0, length: 0))])
+        XCTAssertTrue(view.string.isEmpty)
+    }
+
+    func testReloadPreservesSelectionBetweenTwoReplacements() throws {
+        let text = "draft\nselect me\nCafe\u{301}"
+        let (doc, editor) = try openWindow(text)
+        defer { doc.close() }
+        let view = editor.textView
+        let range = (text as NSString).range(of: "select me")
+        view.setSelectedRange(range)
+        let updated = "final\nselect me\nCafé"
+        try doc.read(from: Data(updated.utf8), ofType: "public.plain-text")
+        XCTAssertEqual(Data(view.string.utf8), Data(updated.utf8))
+        XCTAssertEqual(view.selectedRange(), range)
+    }
+
+    func testNativeHelpMenuSearch() throws {
+        let bar = try XCTUnwrap(NSApp.mainMenu)
+        let help = try XCTUnwrap(bar.item(withTitle: "Help")?.submenu)
+        XCTAssertTrue(NSApp.helpMenu === help)
+        let (doc, editor) = try openWindow("")
+        defer { doc.close() }
+        let window = try XCTUnwrap(editor.window)
+        // A Danish keyboard produces "/" for Shift-7 (hardware key code 26).
+        let event = try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [.command, .shift],
+                    timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+                    context: nil, characters: "/", charactersIgnoringModifiers: "/", isARepeat: false, keyCode: 26))
+        let opened = expectation(forNotification: NSMenu.didBeginTrackingNotification, object: bar)
+        let searchAppeared = expectation(description: "Native Help search field is available")
+        let deadline = Date(timeIntervalSinceNow: 3)
+        var foundField = false
+        let inspect = ClosureTarget {
+            guard !foundField else { return }
+            // AppKit inserts the search field into the presented menu's accessibility tree.
+            let items = help.accessibilityChildren() as? [NSMenuItem] ?? []
+            let children = items.compactMap(\.view).flatMap { $0.accessibilityChildren() ?? [] }
+            foundField = children.contains { child in
+                child is NSSearchFieldCell || (child as? NSAccessibilityProtocol)?.accessibilitySubrole() == .searchField
+            }
+            if foundField { searchAppeared.fulfill() }
+            if foundField || Date() >= deadline { bar.cancelTracking() }
+        }
+        let timer = Timer(timeInterval: 0.05, target: inspect, selector: #selector(ClosureTarget.performAction),
+                          userInfo: nil, repeats: true)
+        RunLoop.main.add(timer, forMode: .common)
+        RunLoop.main.add(timer, forMode: .eventTracking)
+        defer { timer.invalidate(); bar.cancelTracking() }
+        XCTAssertTrue(bar.performKeyEquivalent(with: event))
+        wait(for: [opened, searchAppeared], timeout: 4)
+
+    }
+
+    func testTextZoomCommandsAndWindowIndependence() throws {
+        let value = "Keep this selection\n"
+        let (first, editor) = try openWindow(value)
+        let (second, other) = try openWindow(value)
+        defer { first.close(); second.close() }
+        let menu = try XCTUnwrap(NSApp.mainMenu?.item(withTitle: "View")?.submenu)
+        func perform(_ title: String, key: String) throws {
+            let item = try XCTUnwrap(menu.item(withTitle: title))
+            XCTAssertEqual(item.keyEquivalent, key)
+            XCTAssertEqual(item.keyEquivalentModifierMask, [.command])
+            let action = try XCTUnwrap(item.action)
+            XCTAssertTrue(editor.textView.tryToPerform(action, with: item))
+        }
+        let range = NSRange(location: 5, length: 4)
+        editor.textView.setSelectedRange(range)
+        let base = Preferences.shared.font(.proportional).pointSize
+        try perform("Zoom In", key: "+")
+        XCTAssertEqual(try XCTUnwrap(editor.textView.font).pointSize, base * 1.1, accuracy: 0.01)
+        XCTAssertEqual(try XCTUnwrap(other.textView.font).pointSize, base)
+        try perform("Zoom Out", key: "-")
+        XCTAssertEqual(editor.textZoom, 1)
+
+        let item = try XCTUnwrap(editor.window?.toolbar?.items.first { $0.label == "Text Zoom" })
+        let button = try XCTUnwrap(item.view as? NSPopUpButton)
+        let preset = try XCTUnwrap(button.menu?.item(withTag: 150))
+        XCTAssertTrue(NSApp.sendAction(try XCTUnwrap(preset.action), to: preset.target, from: preset))
+        XCTAssertEqual(button.title, "150%")
+        editor.toggleFont(nil)
+        let mono = Preferences.shared.font(.monospaced).pointSize
+        XCTAssertEqual(try XCTUnwrap(editor.textView.font).pointSize, mono * 1.5, accuracy: 0.01)
+        let printed = try XCTUnwrap(try first.printOperation(withSettings: [:]).view as? NSTextView)
+        XCTAssertEqual(printed.font?.pointSize, mono)
+        try perform("Actual Size", key: "0")
+        XCTAssertEqual(editor.textView.font?.pointSize, mono)
+        XCTAssertEqual(button.title, "100%")
+        XCTAssertEqual(editor.textView.selectedRange(), range)
+        XCTAssertEqual(try first.data(ofType: "public.plain-text"), Data(value.utf8))
+        XCTAssertFalse(first.isDocumentEdited)
+    }
+
+    func testPinchZoomInBothFontModes() throws {
+        // Replay the cumulative values that the trackpad recognizer delivers to its action.
+        final class Pinch: NSMagnificationGestureRecognizer {
+            var sampleState: NSGestureRecognizer.State = .possible
+            override var state: NSGestureRecognizer.State {
+                get { sampleState }
+                set { sampleState = newValue }
+            }
+            override func location(in view: NSView?) -> NSPoint { NSPoint(x: 80, y: 30) }
+        }
+        let (document, editor) = try openWindow("Text under the trackpad gesture")
+        defer { document.close() }
+        let installed = try XCTUnwrap(editor.window?.contentView?.gestureRecognizers.compactMap { $0 as? NSMagnificationGestureRecognizer }.first)
+        let action = try XCTUnwrap(installed.action)
+        let pinch = Pinch(target: nil, action: nil)
+        func send(_ state: NSGestureRecognizer.State, _ amount: CGFloat) {
+            pinch.sampleState = state
+            pinch.magnification = amount
+            XCTAssertTrue(NSApp.sendAction(action, to: installed.target, from: pinch))
+        }
+        for mode in FontMode.allCases {
+            if editor.fontMode != mode { editor.toggleFont(nil) }
+            editor.resetTextZoom(nil)
+            send(.began, 0)
+            send(.changed, 0.20)
+            send(.changed, 0.50)
+            send(.ended, 0.50)
+            XCTAssertEqual(editor.textZoom, 1.50, accuracy: 0.0001)
+            let base = Preferences.shared.font(mode).pointSize
+            XCTAssertEqual(try XCTUnwrap(editor.textView.font).pointSize, base * 1.5, accuracy: 0.01)
+            send(.began, 0)
+            send(.changed, -0.5)
+            send(.ended, -0.5)
+            XCTAssertEqual(editor.textZoom, 0.75, accuracy: 0.0001)
+            send(.began, 0)
+            send(.changed, 8)
+            XCTAssertEqual(editor.textZoom, 4)
+            send(.cancelled, 0)
+            XCTAssertEqual(editor.textZoom, 0.75, accuracy: 0.0001)
+            send(.began, 0)
+            send(.ended, -0.95)
+            XCTAssertEqual(editor.textZoom, 0.5)
+        }
+        XCTAssertFalse(document.isDocumentEdited)
+    }
+
+    func testDarkThemeAmberDefaultsAndOverrides() throws {
+        let suite = "Edit.Tests.Palette." + UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let prefs = Preferences(defaults: defaults)
+        let amber = NSColor(srgbRed: 1, green: 184 / 255.0, blue: 76 / 255.0, alpha: 1)
+        let background = NSColor(srgbRed: 18 / 255.0, green: 14 / 255.0, blue: 9 / 255.0, alpha: 1)
+        let lightText = prefs.color(dark: false, background: false)
+        XCTAssertEqual(prefs.color(dark: true, background: false), amber)
+        XCTAssertEqual(prefs.color(dark: true, background: true), background)
+        let custom = NSColor(srgbRed: 0.4, green: 1, blue: 0.45, alpha: 1)
+        prefs.setColor(custom, dark: true, background: false)
+        XCTAssertEqual(prefs.color(dark: true, background: false), custom)
+        prefs.resetColors(dark: true)
+        XCTAssertEqual(prefs.color(dark: true, background: false), amber)
+        XCTAssertEqual(prefs.color(dark: false, background: false), lightText)
+    }
+
+    func testBlockUsesVisualWidthAcrossDifferentGlyphs() throws {
+        let lines = ["A|WWWWWWWW", "A|" + String(repeating: "i", count: 32), "A|WWWWWWWW"]
+        let value = lines.joined(separator: "\n")
+        let (doc, editor) = try openWindow(value)
+        defer { doc.close() }
+        let view = editor.textView
+        let last = (value as NSString).range(of: "A|", options: .backwards).location + 6
+        for mode in [FontMode.proportional, .monospaced] {
+            if editor.fontMode != mode { editor.toggleFont(nil) }
+            view.setSelectedRange(NSRange(location: 0, length: 0))
+            try optionDrag(in: view, from: 2, to: last)
+            let selected = view.selectedRanges.map { (value as NSString).substring(with: $0.rangeValue) }
+            XCTAssertEqual(selected.count, 3)
+            guard selected.count == 3 else { return }
+            XCTAssertEqual(selected[0], "WWWW")
+            XCTAssertEqual(selected[2], "WWWW")
+            XCTAssertTrue(selected[1].allSatisfy { $0 == "i" })
+            if mode == .monospaced { XCTAssertEqual(selected[1].count, 4) }
+            else { XCTAssertGreaterThan(selected[1].count, 4) }
+        }
+    }
+
+    func testWrappingAndFullWidth() throws {
+        let value = String(repeating: "one two three ", count: 30)
+        let (doc, editor) = try openWindow(value)
+        defer { doc.close() }
+        let tv = editor.textView
+        let scroll = try XCTUnwrap(tv.enclosingScrollView)
+        let manager = try XCTUnwrap(tv.layoutManager)
+        let container = try XCTUnwrap(tv.textContainer)
+        func lineCount() -> Int {
+            manager.ensureLayout(for: container)
+            var count = 0
+            manager.enumerateLineFragments(forGlyphRange: manager.glyphRange(for: container)) { _, _, _, _, _ in count += 1 }
+            return count
+        }
+        let window = try XCTUnwrap(editor.window)
+        window.setFrameAutosaveName("")
+        let canvas = try XCTUnwrap(window.contentView)
+        let toolbarItem = try XCTUnwrap(window.toolbar?.items.first { $0.label == "Text Width" })
+        XCTAssertFalse(toolbarItem.isEnabled)
+        let screenWidth = try XCTUnwrap(window.screen).visibleFrame.width
+        let narrowWidth: CGFloat = 128
+        XCTAssertTrue(window.styleMask.contains(.resizable))
+        XCTAssertLessThanOrEqual(window.minSize.width, narrowWidth)
+        XCTAssertLessThanOrEqual(canvas.fittingSize.width, narrowWidth)
+        XCTAssertGreaterThanOrEqual(window.maxSize.width, screenWidth)
+        var counts: [Int] = []
+        for width in [narrowWidth, screenWidth, narrowWidth] {
+            window.setContentSize(NSSize(width: width, height: 480))
+            window.layoutIfNeeded()
+            XCTAssertEqual(window.frame.width, width, accuracy: 1)
+            XCTAssertEqual(canvas.bounds.width, width, accuracy: 1)
+            XCTAssertEqual(scroll.frame.width, canvas.bounds.width, accuracy: 1)
+            XCTAssertEqual(tv.frame.width, scroll.contentSize.width, accuracy: 1)
+            counts.append(lineCount())
+        }
+        XCTAssertGreaterThan(counts[0], counts[1])
+        XCTAssertEqual(counts[0], counts[2])
+        XCTAssertGreaterThan(lineCount(), 1)
+        editor.toggleWrap(nil)
+        XCTAssertEqual(lineCount(), 1)
+        XCTAssertGreaterThan(tv.frame.width, scroll.contentSize.width)
+        editor.toggleFullWidth(nil)
+        XCTAssertEqual(scroll.frame.width, try XCTUnwrap(editor.window?.contentView?.bounds.width), accuracy: 1)
+        editor.toggleWrap(nil)
+        XCTAssertGreaterThan(lineCount(), 1)
+        XCTAssertEqual(tv.string, value)
+        XCTAssertFalse(doc.isDocumentEdited)
+    }
+
+    func testWidthAcrossNativeFullScreenTransitions() async throws {
+        let (doc, editor) = try openWindow("Keep this selection when the window changes size.")
+        defer { doc.close() }
+        let window = try XCTUnwrap(editor.window)
+        let canvas = try XCTUnwrap(window.contentView)
+        let scroll = try XCTUnwrap(editor.textView.enclosingScrollView)
+        let item = try XCTUnwrap(window.toolbar?.items.first { $0.label == "Text Width" })
+        let menu = try XCTUnwrap(NSApp.mainMenu?.item(withTitle: "View")?.submenu?.item(withTitle: "Text Width")?.submenu)
+        let selection = NSRange(location: 5, length: 4)
+        editor.textView.setSelectedRange(selection)
+
+        func toggle(_ entering: Bool) async {
+            let name = entering ? NSWindow.didEnterFullScreenNotification : NSWindow.didExitFullScreenNotification
+            let transition = expectation(forNotification: name, object: window)
+            window.toggleFullScreen(nil)
+            await fulfillment(of: [transition], timeout: 10)
+            canvas.layoutSubtreeIfNeeded()
+            XCTAssertEqual(window.styleMask.contains(.fullScreen), entering)
+            XCTAssertEqual(item.isEnabled, entering)
+        }
+
+        await toggle(true)
+        XCTAssertEqual(scroll.frame.width, editor.columnWidth, accuracy: 1)
+        XCTAssertTrue(menu.items.allSatisfy(editor.validateMenuItem))
+        editor.narrower(nil)
+        let chosen = editor.columnWidth
+        XCTAssertEqual(chosen, 632)
+        XCTAssertEqual(scroll.frame.width, chosen, accuracy: 1)
+        XCTAssertEqual(scroll.frame.midX, canvas.bounds.midX, accuracy: 1)
+        editor.toggleFullWidth(nil)
+        XCTAssertEqual(scroll.frame.width, canvas.bounds.width, accuracy: 1)
+        editor.toggleFullWidth(nil)
+        XCTAssertEqual(scroll.frame.width, chosen, accuracy: 1)
+
+        await toggle(false)
+        XCTAssertEqual(scroll.frame.width, canvas.bounds.width, accuracy: 1)
+        XCTAssertLessThanOrEqual(canvas.fittingSize.width, 128)
+        XCTAssertFalse(menu.items.contains(where: editor.validateMenuItem))
+        editor.narrower(nil)
+        editor.toggleFullWidth(nil)
+        XCTAssertEqual(editor.columnWidth, chosen)
+        XCTAssertFalse(editor.fullWidth)
+
+        await toggle(true)
+        XCTAssertEqual(scroll.frame.width, chosen, accuracy: 1)
+        await toggle(false)
+        XCTAssertEqual(editor.textView.selectedRange(), selection)
+        XCTAssertFalse(doc.isDocumentEdited)
+    }
+
+    func testWindowIndependenceAndViewCommands() throws {
+        let (one, a) = try openWindow("One selected word\n")
+        let (two, b) = try openWindow("Two\n")
+        defer { one.close(); two.close() }
+        a.window?.makeKeyAndOrderFront(nil)
+        a.window?.makeFirstResponder(a.textView)
+        a.textView.setSelectedRange(NSRange(location: 4, length: 8))
+        RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.1))
+        for action in ["toggleFont:", "narrower:", "toggleWrap:"] {
+            XCTAssertTrue(a.window?.firstResponder?.tryToPerform(NSSelectorFromString(action), with: nil) == true, action)
+        }
+        XCTAssertEqual(a.fontMode, .monospaced)
+        XCTAssertEqual(a.columnWidth, b.columnWidth)
+        XCTAssertFalse(a.wrapsLines)
+        XCTAssertEqual(b.fontMode, .proportional)
+        XCTAssertEqual(b.columnWidth, 680)
+        XCTAssertTrue(b.wrapsLines)
+        XCTAssertEqual(a.textView.selectedRange(), NSRange(location: 4, length: 8))
+        XCTAssertFalse(one.isDocumentEdited)
+        XCTAssertEqual(try one.data(ofType: "public.plain-text"), Data("One selected word\n".utf8))
+        let prior = Preferences.shared.theme
+        defer { Preferences.shared.theme = prior }
+        Preferences.shared.theme = .dark
+        XCTAssertEqual(a.textView.backgroundColor, Preferences.shared.color(dark: true, background: true))
+        XCTAssertEqual(a.textView.backgroundColor, b.textView.backgroundColor)
+        XCTAssertFalse(one.isDocumentEdited)
+        let manager = try XCTUnwrap(one.undoManager)
+        manager.groupsByEvent = false
+        manager.beginUndoGrouping()
+        a.textView.insertText("changed", replacementRange: a.textView.selectedRange())
+        a.textView.breakUndoCoalescing()
+        manager.endUndoGrouping()
+        RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.06))
+        XCTAssertTrue(one.isDocumentEdited)
+        XCTAssertFalse(two.isDocumentEdited)
+    }
+
+    func testFileRoundTrips() throws {
+        let sample = "Æble 🍎\r\nØ\rÅ\nEnd"
+        let cases: [(String.Encoding, [UInt8])] = [(.utf8, []), (.utf8, [239,187,191]),
+            (.utf16BigEndian, [254,255]), (.utf16LittleEndian, [255,254]),
+            (.utf32LittleEndian, [255,254,0,0]), (.utf32BigEndian, [0,0,254,255])]
+        for (enc, signature) in cases {
+            let data = Data(signature) + (try XCTUnwrap(sample.data(using: enc)))
+            let doc = PlainTextDocument()
+            try doc.read(from: data, ofType: "public.plain-text")
+            doc.makeWindowControllers()
+            defer { doc.close() }
+            let editor = try XCTUnwrap(doc.windowControllers.first as? EditorWindowController)
+            XCTAssertEqual(editor.textView.string, sample)
+            XCTAssertEqual(try doc.data(ofType: "public.plain-text"), data)
+            editor.textView.setSelectedRange(NSRange(location: (sample as NSString).length, length: 0))
+            editor.textView.insertNewline(nil)
+            XCTAssertEqual(doc.file.text, sample + "\r\n")
+            XCTAssertEqual(try doc.data(ofType: "public.plain-text"), data + (try XCTUnwrap("\r\n".data(using: enc))))
+        }
+        let bytes = Data([0xC6, 0x0D, 0x0A])
+        var legacy = try PlainTextFile.decode(bytes) { _ in .windowsCP1252 }
+        XCTAssertEqual(try legacy.data(), bytes)
+        legacy.text += "🍎"
+        XCTAssertThrowsError(try legacy.data())
+        XCTAssertThrowsError(try PlainTextFile.decode(Data([0,1,2,3,4,0])) { _ in .utf8 })
+    }
+
+    func testOpenAndSaveUnknownExtension() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let url = root.appendingPathComponent("notes.example")
+        try Data("start\r\n".utf8).write(to: url)
+        let (opened, _) = try await NSDocumentController.shared.openDocument(withContentsOf: url, display: true)
+        let doc = try XCTUnwrap(opened as? PlainTextDocument)
+        defer { doc.close() }
+        let editor = try XCTUnwrap(doc.windowControllers.first as? EditorWindowController)
+        let manager = try XCTUnwrap(doc.undoManager)
+        manager.groupsByEvent = false
+        manager.beginUndoGrouping()
+        editor.textView.insertText("new ", replacementRange: NSRange(location: 0, length: 0))
+        editor.textView.breakUndoCoalescing()
+        manager.endUndoGrouping()
+        try await doc.save(to: url, ofType: "public.plain-text", for: .saveOperation)
+        XCTAssertEqual(try Data(contentsOf: url), Data("new start\r\n".utf8))
+        manager.beginUndoGrouping()
+        editor.textView.insertText("!", replacementRange: NSRange(location: 9, length: 0))
+        editor.textView.breakUndoCoalescing()
+        manager.endUndoGrouping()
+        XCTAssertTrue(doc.hasUnautosavedChanges)
+        try await doc.autosave(withImplicitCancellability: false)
+        XCTAssertEqual(try Data(contentsOf: url), Data("new start!\r\n".utf8))
+        // Document Versions creates its snapshots asynchronously.
+        var versions = [NSFileVersion]()
+        for _ in 0..<40 {
+            versions = NSFileVersion.otherVersionsOfItem(at: url) ?? []
+            if !versions.isEmpty { break }
+            try await Task.sleep(nanoseconds: 100_000_000)
+        }
+        XCTAssertFalse(versions.isEmpty, "A previous save should be available in version history")
+        XCTAssertTrue(PlainTextDocument.autosavesInPlace)
+        XCTAssertTrue(PlainTextDocument.preservesVersions)
+    }
+}
