@@ -164,6 +164,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         add(width, "Wider", "wider:", ".", [.option, .command])
         add(width, "Use Full Width", "toggleFullWidth:")
         add(view, "Wrap Lines", "toggleWrap:", "w", [.control, .command])
+        add(view, "Typewriter Scrolling", "toggleTypewriterScrolling:")
         view.addItem(.separator())
         add(view, "Show Toolbar", "toggleToolbarShown:", "t", [.option, .command])
         add(view, "Customize Toolbar…", "runToolbarCustomizationPalette:")

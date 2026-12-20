@@ -206,6 +206,104 @@ final class EditTests: XCTestCase {
 
     }
 
+    private func settleLayout() {
+        RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.045))
+    }
+
+    private func assertCentered(_ view: NSTextView, file: StaticString = #filePath, line: UInt = #line) throws {
+        settleLayout()
+        let clip = try XCTUnwrap(view.enclosingScrollView?.contentView)
+        let manager = try XCTUnwrap(view.layoutManager)
+        let index = view.selectedRange().location
+        let count = (view.string as NSString).length
+        let row: NSRect
+        if index == count && manager.extraLineFragmentRect.height > 0 {
+            row = manager.extraLineFragmentRect
+        } else {
+            let at = view.selectionAffinity == .upstream && index > 0 ? index - 1 : min(index, count - 1)
+            guard at >= 0 else { return XCTFail("Missing insertion line", file: file, line: line) }
+            row = manager.lineFragmentRect(forGlyphAt: manager.glyphIndexForCharacter(at: at), effectiveRange: nil)
+        }
+        XCTAssertEqual(row.midY + view.textContainerOrigin.y, clip.bounds.midY, accuracy: 1, file: file, line: line)
+    }
+
+    func testTypewriterScrollAtDocumentEdgesAndWhileEditing() throws {
+        let (doc, editor) = try openWindow("")
+        defer { doc.close() }
+        editor.window?.setFrameAutosaveName("")
+        editor.window?.setContentSize(NSSize(width: 640, height: 480))
+        editor.window?.layoutIfNeeded()
+        let view = editor.textView
+        let menu = try XCTUnwrap(NSApp.mainMenu?.item(withTitle: "View")?.submenu)
+        let item = try XCTUnwrap(menu.item(withTitle: "Typewriter Scrolling"))
+        XCTAssertFalse(editor.typewriterScrolling)
+        XCTAssertTrue(view.tryToPerform(try XCTUnwrap(item.action), with: nil))
+        XCTAssertTrue(editor.validateMenuItem(item))
+        XCTAssertEqual(item.state, .on)
+        try assertCentered(view)
+        XCTAssertFalse(doc.isDocumentEdited)
+        let text = String(repeating: "Æble 🍎\r\n", count: 100)
+        view.insertText(text, replacementRange: view.selectedRange())
+        try assertCentered(view)
+        view.insertText("end", replacementRange: view.selectedRange())
+        try assertCentered(view)
+        view.moveToBeginningOfDocument(nil)
+        try assertCentered(view)
+        view.moveDown(nil)
+        try assertCentered(view)
+        view.setSelectedRange(NSRange(location: 360, length: 0))
+        try assertCentered(view)
+        editor.increaseTextZoom(nil)
+        try assertCentered(view)
+        editor.window?.setContentSize(NSSize(width: 520, height: 381))
+        try assertCentered(view)
+        editor.toggleTypewriterScrolling(nil)
+        settleLayout()
+        XCTAssertEqual(view.textContainerInset.height, 22)
+        XCTAssertEqual(view.string, text + "end")
+    }
+
+    func testTypewriterFollowsSoftWrapAndLeavesManualScrollAlone() throws {
+        let text = String(repeating: "a", count: 4000)
+        let (doc, editor) = try openWindow(text)
+        let (second, other) = try openWindow("Other")
+        defer { doc.close(); second.close() }
+        editor.window?.setFrameAutosaveName("")
+        editor.window?.setContentSize(NSSize(width: 640, height: 480))
+        editor.window?.layoutIfNeeded()
+        let view = editor.textView
+        let manager = try XCTUnwrap(view.layoutManager)
+        let clip = try XCTUnwrap(view.enclosingScrollView?.contentView)
+        editor.toggleTypewriterScrolling(nil)
+        try assertCentered(view)
+        XCTAssertFalse(other.typewriterScrolling)
+        var glyphs = NSRange()
+        _ = manager.lineFragmentRect(forGlyphAt: 0, effectiveRange: &glyphs)
+        let wrap = NSRange(location: NSMaxRange(glyphs), length: 0)
+        for affinity in [NSSelectionAffinity.upstream, .downstream] {
+            view.setSelectedRange(wrap, affinity: affinity, stillSelecting: false)
+            try assertCentered(view)
+        }
+        view.scroll(NSPoint(x: 0, y: 240))
+        settleLayout()
+        XCTAssertEqual(clip.bounds.minY, 240, accuracy: 1)
+        view.setSelectedRange(NSRange(location: 30, length: 15))
+        settleLayout()
+        XCTAssertEqual(clip.bounds.minY, 240, accuracy: 1)
+        view.setSelectedRange(NSRange(location: 900, length: 0))
+        try assertCentered(view)
+        editor.toggleWrap(nil)
+        settleLayout()
+        view.scroll(NSPoint(x: 280, y: clip.bounds.minY))
+        let x = clip.bounds.minX
+        XCTAssertGreaterThan(x, 0)
+        view.setSelectedRange(NSRange(location: 901, length: 0))
+        try assertCentered(view)
+        XCTAssertEqual(clip.bounds.minX, x, accuracy: 1)
+        XCTAssertFalse(doc.isDocumentEdited)
+        XCTAssertEqual(try doc.data(ofType: "public.plain-text"), Data(text.utf8))
+    }
+
     func testTerminalPresetsAreLocalToEachWindow() throws {
         let sample = "ÆØÅ æøå 0O 1lI"
         let (first, editor) = try openWindow(sample)
