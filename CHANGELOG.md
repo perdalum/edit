@@ -4,6 +4,9 @@
 
 ### Terminal typing
 
+- Gave Light and Dark independent fonts, sizes and default font modes. Light starts with Courier at 18 pt and Dark with Glass TTY VT220 at 20 pt. System follows macOS appearance.
+- Redesigned Settings with side-by-side previews, a theme switcher and separate controls to restore each theme’s fonts and colors. Existing font choices are preserved.
+- Made each window remember its font switch and terminal preset separately for Light and Dark.
 - Added three terminal font presets under **View → Terminal Font**. Each window can use its own preset.
 - Added optional **Terminal Tick** and **Mechanical** keyboard sounds with a volume control and a preview. Sound is off by default.
 - Tuned the Mechanical Space and Backspace clicks to sound closer to a regular key and removed the second impact from Space. Forward Delete uses the Backspace sound.

@@ -4,6 +4,19 @@ enum FontMode: String, CaseIterable {
     case proportional, monospaced
     var title: String { self == .monospaced ? "Monospaced" : "Proportional" }
     var other: Self { self == .monospaced ? .proportional : .monospaced }
+
+    func systemFont(size: CGFloat) -> NSFont {
+        self == .monospaced ? .monospacedSystemFont(ofSize: size, weight: .regular) : .systemFont(ofSize: size)
+    }
+
+    func defaultFont(dark: Bool) -> NSFont {
+        switch (self, dark) {
+        case (.monospaced, false): return NSFont(name: "Courier", size: 18) ?? systemFont(size: 18)
+        case (.monospaced, true): return NSFont(name: "Glass_TTY_VT220", size: 20) ?? systemFont(size: 20)
+        case (.proportional, false): return NSFont(name: "AmericanTypewriter", size: 16) ?? systemFont(size: 16)
+        case (.proportional, true): return systemFont(size: 16)
+        }
+    }
 }
 
 enum TypewriterLinePosition: String, CaseIterable {
@@ -18,6 +31,10 @@ enum EditorTheme: String, CaseIterable {
     var title: String { rawValue.capitalized }
     var next: Self {
         switch self { case .system: return .light; case .light: return .dark; case .dark: return .system }
+    }
+
+    func isDark(in appearance: NSAppearance) -> Bool {
+        self == .dark || (self == .system && appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua)
     }
 }
 
@@ -48,18 +65,43 @@ final class Preferences {
         set { defaults.set(newValue.rawValue, forKey: "theme"); notify() }
     }
 
-    func font(_ mode: FontMode) -> NSFont {
-        let size = defaults.object(forKey: mode.rawValue + "Size") as? CGFloat ?? (mode == .monospaced ? 14 : 16)
-        if let name = defaults.string(forKey: mode.rawValue + "Name"), let font = NSFont(name: name, size: size) {
-            return font
-        }
-        return mode == .monospaced ? .monospacedSystemFont(ofSize: size, weight: .regular) : .systemFont(ofSize: size)
+    private func fontKey(dark: Bool) -> String { dark ? "darkFont" : "lightFont" }
+
+    func defaultMode(dark: Bool) -> FontMode {
+        FontMode(rawValue: defaults.string(forKey: fontKey(dark: dark) + ".mode") ?? "") ?? .monospaced
     }
 
-    func setFont(_ font: NSFont, mode: FontMode) {
-        defaults.set(font.fontName, forKey: mode.rawValue + "Name")
-        defaults.set(font.pointSize, forKey: mode.rawValue + "Size")
+    func setDefaultMode(_ mode: FontMode, dark: Bool) {
+        defaults.set(mode.rawValue, forKey: fontKey(dark: dark) + ".mode")
         notify()
+    }
+
+    func font(_ mode: FontMode, dark: Bool) -> NSFont {
+        let key = fontKey(dark: dark) + "." + mode.rawValue
+        // Use the previous shared choice until this theme has its own setting.
+        let prefix = defaults.string(forKey: key + "Name") == nil ? mode.rawValue : key
+        guard let name = defaults.string(forKey: prefix + "Name") else { return mode.defaultFont(dark: dark) }
+        let size = defaults.double(forKey: prefix + "Size")
+        guard (6...288).contains(size) else { return mode.defaultFont(dark: dark) }
+        if name == "system" || name == mode.systemFont(size: size).fontName { return mode.systemFont(size: size) }
+        return NSFont(name: name, size: size) ?? mode.defaultFont(dark: dark)
+    }
+
+    private func storeFont(_ font: NSFont, mode: FontMode, dark: Bool) {
+        let key = fontKey(dark: dark) + "." + mode.rawValue
+        defaults.set(font == mode.systemFont(size: font.pointSize) ? "system" : font.fontName, forKey: key + "Name")
+        defaults.set(font.pointSize, forKey: key + "Size")
+    }
+
+    func setFont(_ font: NSFont, mode: FontMode, dark: Bool) {
+        storeFont(font, mode: mode, dark: dark)
+        notify()
+    }
+
+    func resetAppearance(dark: Bool) {
+        defaults.removeObject(forKey: fontKey(dark: dark) + ".mode")
+        for mode in FontMode.allCases { storeFont(mode.defaultFont(dark: dark), mode: mode, dark: dark) }
+        resetColors(dark: dark)
     }
 
     func color(dark: Bool, background: Bool) -> NSColor {

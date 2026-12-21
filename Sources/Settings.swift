@@ -1,16 +1,15 @@
 import AppKit
 
 final class SettingsController: NSWindowController {
-    private let prefs = Preferences.shared
-    private var fontMenus = [FontMode: NSPopUpButton]()
-    private var sizeMenus = [FontMode: NSComboBox]()
+    private let prefs: Preferences
+    private let theme = NSSegmentedControl(labels: EditorTheme.allCases.map(\.title), trackingMode: .selectOne,
+                                           target: nil, action: nil)
     private let sounds = NSPopUpButton()
     private let volume = NSSlider()
     private let previewSound = NSButton(title: "Test", target: nil, action: nil)
-    private var wells: [NSColorWell] = []
-    private var previews: [NSTextField] = []
 
-    init() {
+    init(preferences: Preferences = .shared) {
+        prefs = preferences
         let window = NSWindow(contentRect: .zero, styleMask: [.titled, .closable], backing: .buffered, defer: false)
         super.init(window: window)
         window.title = "Settings"
@@ -25,39 +24,29 @@ final class SettingsController: NSWindowController {
             return (family, font)
         }.sorted { $0.0.localizedStandardCompare($1.0) == .orderedAscending }
 
-        content.addArrangedSubview(heading("Editor Fonts"))
-        for mode in FontMode.allCases {
-            let label = NSTextField(labelWithString: mode.title)
-            label.widthAnchor.constraint(equalToConstant: 94).isActive = true
-            let menu = NSPopUpButton()
-            let defaultFont: NSFont = mode == .monospaced ? .monospacedSystemFont(ofSize: 14, weight: .regular) : .systemFont(ofSize: 16)
-            menu.addItem(withTitle: "System \(mode.title)")
-            menu.lastItem?.representedObject = defaultFont
-            for (family, font) in fonts where font.fontDescriptor.symbolicTraits.contains(.monoSpace) == (mode == .monospaced) {
-                menu.addItem(withTitle: family)
-                menu.lastItem?.representedObject = font
-            }
-            menu.widthAnchor.constraint(equalToConstant: 188).isActive = true
-            menu.target = self
-            menu.action = #selector(updateFont(_:))
-            menu.setAccessibilityLabel("\(mode.title) font")
-            let size = NSComboBox()
-            size.widthAnchor.constraint(equalToConstant: 66).isActive = true
-            size.addItems(withObjectValues: [10, 11, 12, 13, 14, 16, 18, 20, 24, 28, 32, 36, 48, 64])
-            size.target = self
-            size.action = #selector(updateFont(_:))
-            size.setAccessibilityLabel("\(mode.title) font size in points")
-            fontMenus[mode] = menu
-            sizeMenus[mode] = size
-            content.addArrangedSubview(NSStackView(views: [label, menu, size, NSTextField(labelWithString: "pt")]))
+        theme.target = self
+        theme.action = #selector(updateTheme(_:))
+        theme.setAccessibilityLabel("Editor theme")
+        theme.segmentDistribution = .fillEqually
+        theme.widthAnchor.constraint(equalToConstant: 264).isActive = true
+        let themeRow = NSStackView(views: [heading("Editor Theme"), NSView(), theme])
+        content.addArrangedSubview(themeRow)
+        let columns = NSStackView()
+        columns.spacing = 24
+        for dark in [false, true] {
+            columns.addArrangedSubview(ThemeSettings(dark: dark, fonts: fonts, preferences: prefs))
         }
-
+        let hint = NSTextField(labelWithString: "Choose a default font for each theme. Press ⇧⌘M to switch fonts in a document window.")
+        hint.font = .systemFont(ofSize: 12)
+        hint.textColor = .secondaryLabelColor
+        content.addArrangedSubview(hint)
+        content.addArrangedSubview(columns)
         let divider = NSBox()
         divider.boxType = .separator
-        divider.widthAnchor.constraint(equalToConstant: 400).isActive = true
+        themeRow.widthAnchor.constraint(equalTo: columns.widthAnchor).isActive = true
         content.addArrangedSubview(divider)
+        divider.widthAnchor.constraint(equalTo: columns.widthAnchor).isActive = true
         content.setCustomSpacing(16, after: divider)
-        content.addArrangedSubview(heading("Keyboard Sound"))
         sounds.addItems(withTitles: KeyboardSound.allCases.map(\.rawValue))
         sounds.setAccessibilityLabel("Keyboard sound")
         sounds.selectItem(withTitle: prefs.keyboardSound.rawValue)
@@ -73,11 +62,11 @@ final class SettingsController: NSWindowController {
         previewSound.target = self
         previewSound.action = #selector(testSound(_:))
         previewSound.setAccessibilityLabel("Test keyboard sound")
-        let row = NSStackView(views: [sounds, NSTextField(labelWithString: "Volume"), volume, previewSound])
+        let row = NSStackView(views: [heading("Keyboard Sound"), NSView(), sounds, NSTextField(labelWithString: "Volume"), volume, previewSound])
         content.addArrangedSubview(row)
+        row.widthAnchor.constraint(equalTo: columns.widthAnchor).isActive = true
         content.setCustomSpacing(16, after: row)
 
-        content.addArrangedSubview(heading("Typewriter Scrolling"))
         let position = NSPopUpButton()
         position.setAccessibilityLabel("Typewriter line position")
         for choice in TypewriterLinePosition.allCases {
@@ -87,51 +76,25 @@ final class SettingsController: NSWindowController {
         position.selectItem(withTitle: prefs.typewriterLinePosition.title)
         position.target = self
         position.action = #selector(updateTypewriterPosition(_:))
-        let positionRow = NSStackView(views: [NSTextField(labelWithString: "Line position"), position])
+        let positionRow = NSStackView(views: [heading("Typewriter Scrolling"), NSView(),
+                                              NSTextField(labelWithString: "Line position"), position])
         content.addArrangedSubview(positionRow)
-        content.setCustomSpacing(16, after: positionRow)
-
-        content.addArrangedSubview(heading("Editor Colors"))
-        let cards = NSStackView()
-        cards.spacing = 16
-        for dark in [false, true] {
-            let name = dark ? "Dark" : "Light"
-            let preview = NSTextField(labelWithString: "Aa   Plain text")
-            preview.font = .systemFont(ofSize: 17)
-            preview.alignment = .center
-            preview.drawsBackground = true
-            preview.isBezeled = false
-            preview.widthAnchor.constraint(equalToConstant: 188).isActive = true
-            preview.heightAnchor.constraint(equalToConstant: 32).isActive = true
-            previews.append(preview)
-            let group = NSStackView(views: [heading(name), preview])
-            group.orientation = .vertical
-            group.alignment = .leading
-            group.spacing = 8
-            for background in [false, true] {
-                let nameOfColor = background ? "Background" : "Text"
-                let well = NSColorWell()
-                well.colorWellStyle = .minimal
-                well.tag = (dark ? 2 : 0) + (background ? 1 : 0)
-                well.target = self
-                well.action = #selector(updateColor(_:))
-                well.setAccessibilityLabel("\(name) theme \(nameOfColor.lowercased()) color")
-                wells.append(well)
-                let row = NSStackView(views: [well, NSTextField(labelWithString: nameOfColor)])
-                well.widthAnchor.constraint(equalToConstant: 44).isActive = true
-                group.addArrangedSubview(row)
-            }
-            let reset = NSButton(title: "Restore Defaults", target: self, action: #selector(resetColors(_:)))
-            reset.tag = dark ? 1 : 0
-            reset.setAccessibilityLabel("Restore \(name.lowercased()) theme colors")
-            group.addArrangedSubview(reset)
-            cards.addArrangedSubview(group)
-        }
-        content.addArrangedSubview(cards)
+        positionRow.widthAnchor.constraint(equalTo: columns.widthAnchor).isActive = true
         window.contentView = content
         window.setContentSize(content.fittingSize)
         window.center()
-        refresh()
+        refreshSoundControls()
+        syncTheme()
+        NotificationCenter.default.addObserver(self, selector: #selector(syncTheme),
+                                               name: Preferences.changed, object: nil)
+    }
+
+    @objc private func syncTheme() {
+        theme.selectedSegment = EditorTheme.allCases.firstIndex(of: prefs.theme)!
+    }
+
+    @objc private func updateTheme(_ sender: NSSegmentedControl) {
+        prefs.theme = EditorTheme.allCases[sender.selectedSegment]
     }
 
     required init?(coder: NSCoder) { fatalError("Settings is constructed programmatically") }
@@ -166,34 +129,136 @@ final class SettingsController: NSWindowController {
         volume.isEnabled = prefs.keyboardSound != .off
         previewSound.isEnabled = volume.isEnabled && prefs.keyboardVolume > 0
     }
+}
+
+private final class ThemeSettings: NSStackView {
+    private let dark: Bool
+    private let prefs: Preferences
+    private let fonts: [(String, NSFont)]
+    private let modes: [FontMode] = [.monospaced, .proportional]
+    private let preview = NSBox()
+    private let sample = NSTextField(labelWithString: "The quick brown fox\njumps over the lazy dog.")
+    private let modeControl: NSSegmentedControl
+    private let fontMenu = NSPopUpButton()
+    private let size = NSComboBox()
+    private let ink = NSColorWell()
+    private let paper = NSColorWell()
+    private var mode: FontMode { prefs.defaultMode(dark: dark) }
+
+    init(dark: Bool, fonts: [(String, NSFont)], preferences: Preferences) {
+        self.dark = dark
+        self.fonts = fonts
+        self.prefs = preferences
+        modeControl = NSSegmentedControl(labels: modes.map(\.title), trackingMode: .selectOne, target: nil, action: nil)
+        super.init(frame: .zero)
+        orientation = .vertical
+        alignment = .leading
+        spacing = 10
+        let name = dark ? "Dark" : "Light"
+        let title = NSTextField(labelWithString: name)
+        title.font = .boldSystemFont(ofSize: 13)
+        let reset = NSButton(title: "Restore Defaults", target: self, action: #selector(resetTheme))
+        reset.controlSize = .small
+        reset.setAccessibilityLabel("Restore \(name.lowercased()) fonts and colors")
+        let header = NSStackView(views: [title, NSView(), reset])
+
+        preview.boxType = .custom
+        preview.cornerRadius = 8
+        preview.borderWidth = 1
+        preview.borderColor = .separatorColor
+        preview.contentViewMargins = .zero
+        preview.heightAnchor.constraint(equalToConstant: 88).isActive = true
+        sample.maximumNumberOfLines = 2
+        sample.lineBreakMode = .byTruncatingTail
+        sample.translatesAutoresizingMaskIntoConstraints = false
+        preview.contentView?.addSubview(sample)
+        sample.leadingAnchor.constraint(equalTo: preview.leadingAnchor, constant: 14).isActive = true
+        sample.trailingAnchor.constraint(equalTo: preview.trailingAnchor, constant: -14).isActive = true
+        sample.centerYAnchor.constraint(equalTo: preview.centerYAnchor).isActive = true
+        sample.setAccessibilityLabel("\(name) font preview")
+
+        modeControl.segmentDistribution = .fillEqually
+        modeControl.target = self
+        modeControl.action = #selector(chooseDefaultMode)
+        modeControl.setAccessibilityLabel("\(name) default font")
+        fontMenu.target = self
+        fontMenu.action = #selector(chooseThemeFont)
+        fontMenu.setAccessibilityLabel("\(name) font family")
+        fontMenu.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        size.addItems(withObjectValues: [10, 11, 12, 13, 14, 16, 18, 20, 24, 28, 32, 36, 48, 64])
+        size.widthAnchor.constraint(equalToConstant: 66).isActive = true
+        size.target = self
+        size.action = #selector(chooseThemeFont)
+        size.setAccessibilityLabel("\(name) font size in points")
+        let fontRow = NSStackView(views: [fontMenu, size, NSTextField(labelWithString: "pt")])
+        fontMenu.setContentHuggingPriority(.defaultLow, for: .horizontal)
+        for well in [ink, paper] {
+            well.colorWellStyle = .minimal
+            well.widthAnchor.constraint(equalToConstant: 44).isActive = true
+            well.target = self
+            well.action = #selector(changeColor(_:))
+            well.setAccessibilityLabel("\(name) \(well === ink ? "text" : "background") color")
+        }
+        let colors = NSStackView(views: [NSTextField(labelWithString: "Text"), ink, NSView(),
+                                         NSTextField(labelWithString: "Background"), paper])
+        widthAnchor.constraint(equalToConstant: 296).isActive = true
+        for row in [header, preview, modeControl, fontRow, colors] as [NSView] {
+            addArrangedSubview(row)
+            row.widthAnchor.constraint(equalTo: widthAnchor).isActive = true
+        }
+        refresh()
+    }
+
+    required init?(coder: NSCoder) { fatalError("Theme settings are constructed programmatically") }
 
     private func refresh() {
-        refreshSoundControls()
-        for mode in FontMode.allCases {
-            let font = prefs.font(mode)
-            let menu = fontMenus[mode]!
-            menu.select(menu.itemArray.first { ($0.representedObject as? NSFont)?.fontName == font.fontName } ?? menu.itemArray[0])
-            sizeMenus[mode]?.doubleValue = font.pointSize
+        modeControl.selectedSegment = modes.firstIndex(of: mode)!
+        let font = prefs.font(mode, dark: dark)
+        fontMenu.removeAllItems()
+        fontMenu.addItem(withTitle: "System \(mode.title)")
+        fontMenu.lastItem?.representedObject = mode.systemFont(size: 16)
+        for (family, face) in fonts where face.fontDescriptor.symbolicTraits.contains(.monoSpace) == (mode == .monospaced) {
+            fontMenu.addItem(withTitle: family)
+            fontMenu.lastItem?.representedObject = face
         }
-        for well in wells { well.color = prefs.color(dark: well.tag >= 2, background: well.tag % 2 == 1) }
-        for (i, preview) in previews.enumerated() {
-            preview.textColor = prefs.color(dark: i == 1, background: false)
-            preview.backgroundColor = prefs.color(dark: i == 1, background: true)
+        if let item = fontMenu.itemArray.first(where: { ($0.representedObject as? NSFont)?.fontName == font.fontName }) {
+            fontMenu.select(item)
+        } else {
+            fontMenu.addItem(withTitle: font.displayName ?? font.fontName)
+            fontMenu.lastItem?.representedObject = font
+            fontMenu.select(fontMenu.lastItem)
         }
+        size.doubleValue = font.pointSize
+        ink.color = prefs.color(dark: dark, background: false)
+        paper.color = prefs.color(dark: dark, background: true)
+        sample.font = NSFontManager.shared.convert(font, toSize: min(30, font.pointSize))
+        updatePreviewColors()
     }
 
-    @objc private func updateFont(_ sender: NSControl) {
-        guard let mode = FontMode.allCases.first(where: { sender === fontMenus[$0] || sender === sizeMenus[$0] }),
-              let base = fontMenus[mode]?.selectedItem?.representedObject as? NSFont,
-              let size = sizeMenus[mode]?.doubleValue, (6...288).contains(size) else { refresh(); return }
-        prefs.setFont(NSFontManager.shared.convert(base, toSize: size), mode: mode)
+    private func updatePreviewColors() {
+        sample.textColor = ink.color
+        preview.fillColor = paper.color
+    }
+
+    @objc private func chooseDefaultMode() {
+        prefs.setDefaultMode(modes[modeControl.selectedSegment], dark: dark)
         refresh()
     }
 
-    @objc private func updateColor(_ sender: NSColorWell) {
-        prefs.setColor(sender.color, dark: sender.tag >= 2, background: sender.tag % 2 == 1)
+    @objc private func chooseThemeFont() {
+        guard let font = fontMenu.selectedItem?.representedObject as? NSFont,
+              (6...288).contains(size.doubleValue) else { refresh(); return }
+        prefs.setFont(NSFontManager.shared.convert(font, toSize: size.doubleValue), mode: mode, dark: dark)
         refresh()
     }
 
-    @objc private func resetColors(_ sender: NSButton) { prefs.resetColors(dark: sender.tag == 1); refresh() }
+    @objc private func changeColor(_ sender: NSColorWell) {
+        prefs.setColor(sender.color, dark: dark, background: sender === paper)
+        updatePreviewColors()
+    }
+
+    @objc private func resetTheme() {
+        prefs.resetAppearance(dark: dark)
+        refresh()
+    }
 }

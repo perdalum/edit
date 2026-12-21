@@ -2,11 +2,15 @@
 
 Edit is a native plain-text editor for macOS 14 or later, written in Swift with AppKit. Use it for notes, Markdown, Org files, CSV and TSV data, or any other plain-text file, including files without an extension.
 
-## Terminal typing experiment
+## Typewriter and terminal themes
 
-Try **View → Terminal Font → Glass TTY VT220 (20 pt)** with **View → Editor Theme → Dark**. Then enable **View → Typewriter Scrolling** and choose **Terminal Tick** in **Edit → Settings… → Keyboard Sound**. Each feature works independently. New windows start with the regular font and scrolling behavior. Sound starts off.
+Choose **Light** in **View → Editor Theme** for a typewriter page in Courier at 18 pt. Choose **Dark** for an amber DEC terminal in Glass TTY VT220 at 20 pt. **System** follows macOS, switching fonts and colors together. Press **⇧⌘L** to cycle through the three options.
 
-### Compare the fonts
+Open **Edit → Settings…** to compare the Light and Dark previews side by side. In each column, select **Monospaced** or **Proportional** as the default, then choose a font, point size, text color and background. Each theme remembers both fonts. Try **American Typewriter** for a proportional typewriter face in Light.
+
+Edit keeps previously saved font choices. **Restore Defaults** resets the fonts and colors in just that column. To switch between the two fonts in one window, press **⇧⌘M**. Edit remembers that switch separately for each theme in the window.
+
+### Terminal font presets
 
 | Preset | What to look for |
 | --- | --- |
@@ -16,7 +20,7 @@ Try **View → Terminal Font → Glass TTY VT220 (20 pt)** with **View → Edito
 
 Try the same text in two windows, for example `Rødgrød med fløde   ÆØÅ æøå   0O 1lI   []{}   π ≤ ∑`. macOS substitutes another font for missing characters, which can affect column alignment.
 
-A preset selects the window’s monospaced font. **⇧⌘M** switches between the preset and proportional text. Choose **View → Terminal Font → Use Settings** to return to the configured monospaced font. Presets leave print fonts and the font settings in other windows unchanged. If a separate family named **VT220 ROM** is installed, it also appears in the menu.
+Choose a preset under **View → Terminal Font** to override the monospaced font for the current window and theme. Switching themes leaves the preset behind until you switch back. Choose **Use Settings** in the same menu to return to that theme’s default. Presets leave print fonts and the font settings in other windows unchanged. If a separate family named **VT220 ROM** is installed, it also appears in the menu.
 
 ### Keyboard sound
 
@@ -36,7 +40,7 @@ Hold **Option** and drag across several lines to select a rectangular block. The
 
 Each window has its own font mode, zoom, line wrapping, and full-screen text width. Resize a window to change the available writing space. In full screen, use **View → Text Width** to adjust the centered column or choose **Use Full Width**.
 
-Use **Edit → Settings…** to choose the proportional and monospaced fonts and set the text and background colors for each theme. The theme applies across windows. **System** follows macOS appearance, and **Dark** starts with amber text on a near-black background.
+The editor theme applies across windows. Keyboard sound and typewriter scrolling are optional and start off.
 
 | Action | Shortcut or gesture |
 | --- | --- |

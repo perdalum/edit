@@ -349,8 +349,9 @@ final class EditTests: XCTestCase {
         let (first, editor) = try openWindow(sample)
         let (second, other) = try openWindow(sample)
         defer { first.close(); second.close() }
-        other.toggleFont(nil)
-        let configured = Preferences.shared.font(.monospaced)
+        let initialMode = editor.fontMode
+        if other.fontMode != .monospaced { other.toggleFont(nil) }
+        let configured = other.configuredFont
         let range = NSRange(location: 1, length: 3)
         editor.textView.setSelectedRange(range)
         let view = try XCTUnwrap(NSApp.mainMenu?.item(withTitle: "View")?.submenu)
@@ -372,7 +373,8 @@ final class EditTests: XCTestCase {
             editor.resetTextZoom(nil)
         }
         editor.chooseTerminalFont(try XCTUnwrap(menu.item(withTitle: "Use Settings")))
-        XCTAssertEqual(editor.textView.font, configured)
+        XCTAssertEqual(editor.textView.font, editor.configuredFont)
+        XCTAssertEqual(editor.fontMode, initialMode)
         XCTAssertEqual(editor.textView.selectedRange(), range)
         XCTAssertFalse(first.isDocumentEdited)
         XCTAssertEqual(try first.data(ofType: "public.plain-text"), Data(sample.utf8))
@@ -393,7 +395,7 @@ final class EditTests: XCTestCase {
         }
         let range = NSRange(location: 5, length: 4)
         editor.textView.setSelectedRange(range)
-        let base = Preferences.shared.font(.proportional).pointSize
+        let base = editor.configuredFont.pointSize
         try perform("Zoom In", key: "+")
         XCTAssertEqual(try XCTUnwrap(editor.textView.font).pointSize, base * 1.1, accuracy: 0.01)
         XCTAssertEqual(try XCTUnwrap(other.textView.font).pointSize, base)
@@ -406,12 +408,12 @@ final class EditTests: XCTestCase {
         XCTAssertTrue(NSApp.sendAction(try XCTUnwrap(preset.action), to: preset.target, from: preset))
         XCTAssertEqual(button.title, "150%")
         editor.toggleFont(nil)
-        let mono = Preferences.shared.font(.monospaced).pointSize
-        XCTAssertEqual(try XCTUnwrap(editor.textView.font).pointSize, mono * 1.5, accuracy: 0.01)
+        let alternate = editor.configuredFont.pointSize
+        XCTAssertEqual(try XCTUnwrap(editor.textView.font).pointSize, alternate * 1.5, accuracy: 0.01)
         let printed = try XCTUnwrap(try first.printOperation(withSettings: [:]).view as? NSTextView)
-        XCTAssertEqual(printed.font?.pointSize, mono)
+        XCTAssertEqual(printed.font?.pointSize, alternate)
         try perform("Actual Size", key: "0")
-        XCTAssertEqual(editor.textView.font?.pointSize, mono)
+        XCTAssertEqual(editor.textView.font?.pointSize, alternate)
         XCTAssertEqual(button.title, "100%")
         XCTAssertEqual(editor.textView.selectedRange(), range)
         XCTAssertEqual(try first.data(ofType: "public.plain-text"), Data(value.utf8))
@@ -446,7 +448,7 @@ final class EditTests: XCTestCase {
             send(.changed, 0.50)
             send(.ended, 0.50)
             XCTAssertEqual(editor.textZoom, 1.50, accuracy: 0.0001)
-            let base = Preferences.shared.font(mode).pointSize
+            let base = editor.configuredFont.pointSize
             XCTAssertEqual(try XCTUnwrap(editor.textView.font).pointSize, base * 1.5, accuracy: 0.01)
             send(.began, 0)
             send(.changed, -0.5)
@@ -462,6 +464,98 @@ final class EditTests: XCTestCase {
             XCTAssertEqual(editor.textZoom, 0.5)
         }
         XCTAssertFalse(document.isDocumentEdited)
+    }
+
+    func testThemeFontSettingsAndPreviews() throws {
+        let suite = "Edit.Tests.Fonts." + UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let prefs = Preferences(defaults: defaults)
+        XCTAssertEqual(prefs.defaultMode(dark: false), .monospaced)
+        XCTAssertEqual(prefs.defaultMode(dark: true), .monospaced)
+        XCTAssertEqual(prefs.font(.monospaced, dark: false).fontName, "Courier")
+        XCTAssertEqual(prefs.font(.monospaced, dark: true).fontName, "Glass_TTY_VT220")
+        XCTAssertEqual(prefs.font(.proportional, dark: false).familyName, "American Typewriter")
+        defaults.set("HoeflerText-Regular", forKey: "proportionalName")
+        defaults.set(17, forKey: "proportionalSize")
+        let old = try XCTUnwrap(NSFont(name: "HoeflerText-Regular", size: 17))
+        XCTAssertEqual(prefs.font(.proportional, dark: false), old)
+        XCTAssertEqual(prefs.font(.proportional, dark: true), old)
+
+        let settings = SettingsController(preferences: prefs)
+        let window = try XCTUnwrap(settings.window)
+        settings.showWindow(nil)
+        defer { window.close() }
+        settleLayout()
+        let content = try XCTUnwrap(window.contentView)
+        func find(_ name: String, in view: NSView) -> NSView? {
+            if view.accessibilityLabel() == name { return view }
+            for child in view.subviews {
+                if let found = find(name, in: child) { return found }
+            }
+            return nil
+        }
+        let light = try XCTUnwrap(find("Light font preview", in: content) as? NSTextField)
+        let dark = try XCTUnwrap(find("Dark font preview", in: content) as? NSTextField)
+        XCTAssertEqual(light.font?.fontName, "Courier")
+        XCTAssertEqual(dark.font?.fontName, "Glass_TTY_VT220")
+        let control = try XCTUnwrap(find("Light default font", in: content) as? NSSegmentedControl)
+        control.selectedSegment = 1
+        XCTAssertTrue(control.sendAction(control.action, to: control.target))
+        XCTAssertEqual(light.font, old)
+        let family = try XCTUnwrap(find("Light font family", in: content) as? NSPopUpButton)
+        family.selectItem(withTitle: "American Typewriter")
+        XCTAssertTrue(family.sendAction(family.action, to: family.target))
+        XCTAssertEqual(light.font?.familyName, "American Typewriter")
+        let size = try XCTUnwrap(find("Light font size in points", in: content) as? NSComboBox)
+        size.doubleValue = 21
+        XCTAssertTrue(size.sendAction(size.action, to: size.target))
+        let saved = Preferences(defaults: defaults)
+        XCTAssertEqual(saved.defaultMode(dark: false), .proportional)
+        XCTAssertEqual(saved.font(.proportional, dark: false).familyName, "American Typewriter")
+        XCTAssertEqual(saved.font(.proportional, dark: false).pointSize, 21)
+        XCTAssertEqual(saved.font(.proportional, dark: true), old)
+        XCTAssertEqual(saved.defaultMode(dark: true), .monospaced)
+        XCTAssertEqual(dark.font?.fontName, "Glass_TTY_VT220")
+        let reset = try XCTUnwrap(find("Restore light fonts and colors", in: content) as? NSButton)
+        reset.performClick(nil)
+        XCTAssertEqual(saved.defaultMode(dark: false), .monospaced)
+        XCTAssertEqual(light.font?.fontName, "Courier")
+        XCTAssertEqual(saved.font(.proportional, dark: false).familyName, "American Typewriter")
+        XCTAssertEqual(saved.font(.proportional, dark: false).pointSize, 16)
+        XCTAssertEqual(saved.font(.proportional, dark: true), old)
+    }
+
+    func testThemeSwitchKeepsTerminalPresetLocalAndFollowsSystemAppearance() throws {
+        let prefs = Preferences.shared
+        let prior = prefs.theme
+        defer { prefs.theme = prior }
+        prefs.theme = .light
+        let (doc, editor) = try openWindow("A light page and a dark terminal.")
+        defer { doc.close() }
+        let selection = NSRange(location: 2, length: 5)
+        editor.textView.setSelectedRange(selection)
+        let lightFont = prefs.font(prefs.defaultMode(dark: false), dark: false)
+        XCTAssertEqual(editor.textView.font, lightFont)
+        prefs.theme = .dark
+        XCTAssertEqual(editor.textView.font, prefs.font(prefs.defaultMode(dark: true), dark: true))
+        let preset = NSMenuItem()
+        preset.representedObject = try XCTUnwrap(TerminalFonts.presets.first { $0.familyName == "VT323" })
+        editor.chooseTerminalFont(preset)
+        XCTAssertEqual(editor.textView.font?.familyName, "VT323")
+        prefs.theme = .light
+        XCTAssertEqual(editor.textView.font, lightFont)
+        XCTAssertTrue(editor.validateMenuItem(preset))
+        XCTAssertEqual(preset.state, .off)
+        prefs.theme = .system
+        editor.window?.appearance = NSAppearance(named: .darkAqua)
+        settleLayout()
+        XCTAssertEqual(editor.textView.font?.familyName, "VT323")
+        editor.window?.appearance = NSAppearance(named: .aqua)
+        settleLayout()
+        XCTAssertEqual(editor.textView.font, lightFont)
+        XCTAssertEqual(editor.textView.selectedRange(), selection)
+        XCTAssertFalse(doc.isDocumentEdited)
     }
 
     func testDarkThemeAmberDefaultsAndOverrides() throws {
@@ -611,13 +705,14 @@ final class EditTests: XCTestCase {
         a.window?.makeFirstResponder(a.textView)
         a.textView.setSelectedRange(NSRange(location: 4, length: 8))
         RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.1))
+        let initialMode = b.fontMode
         for action in ["toggleFont:", "narrower:", "toggleWrap:"] {
             XCTAssertTrue(a.window?.firstResponder?.tryToPerform(NSSelectorFromString(action), with: nil) == true, action)
         }
-        XCTAssertEqual(a.fontMode, .monospaced)
+        XCTAssertEqual(a.fontMode, initialMode.other)
         XCTAssertEqual(a.columnWidth, b.columnWidth)
         XCTAssertFalse(a.wrapsLines)
-        XCTAssertEqual(b.fontMode, .proportional)
+        XCTAssertEqual(b.fontMode, initialMode)
         XCTAssertEqual(b.columnWidth, 680)
         XCTAssertTrue(b.wrapsLines)
         XCTAssertEqual(a.textView.selectedRange(), NSRange(location: 4, length: 8))

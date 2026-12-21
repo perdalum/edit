@@ -130,8 +130,9 @@ final class PlainTextDocument: NSDocument {
         info.isVerticallyCentered = false
         let width = max(100, info.paperSize.width - info.leftMargin - info.rightMargin)
         let view = NSTextView(frame: NSRect(x: 0, y: 0, width: width, height: 1))
-        let mode = (windowControllers.first as? EditorWindowController)?.fontMode ?? .proportional
-        view.font = Preferences.shared.font(mode)
+        let dark = Preferences.shared.theme.isDark(in: NSApp.effectiveAppearance)
+        view.font = (windowControllers.first as? EditorWindowController)?.configuredFont
+            ?? Preferences.shared.font(Preferences.shared.defaultMode(dark: dark), dark: dark)
         view.string = file.text
         view.textColor = .black
         view.drawsBackground = false
