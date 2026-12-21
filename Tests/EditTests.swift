@@ -210,7 +210,8 @@ final class EditTests: XCTestCase {
         RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.045))
     }
 
-    private func assertCentered(_ view: NSTextView, file: StaticString = #filePath, line: UInt = #line) throws {
+    private func assertLinePosition(_ view: NSTextView, fraction: CGFloat = 0.5,
+                                    file: StaticString = #filePath, line: UInt = #line) throws {
         settleLayout()
         let clip = try XCTUnwrap(view.enclosingScrollView?.contentView)
         let manager = try XCTUnwrap(view.layoutManager)
@@ -224,10 +225,14 @@ final class EditTests: XCTestCase {
             guard at >= 0 else { return XCTFail("Missing insertion line", file: file, line: line) }
             row = manager.lineFragmentRect(forGlyphAt: manager.glyphIndexForCharacter(at: at), effectiveRange: nil)
         }
-        XCTAssertEqual(row.midY + view.textContainerOrigin.y, clip.bounds.midY, accuracy: 1, file: file, line: line)
+        XCTAssertEqual(row.midY + view.textContainerOrigin.y - clip.bounds.minY, clip.bounds.height * fraction,
+                       accuracy: 1, file: file, line: line)
     }
 
     func testTypewriterScrollAtDocumentEdgesAndWhileEditing() throws {
+        let prior = Preferences.shared.typewriterLinePosition
+        defer { Preferences.shared.typewriterLinePosition = prior }
+        Preferences.shared.typewriterLinePosition = .middle
         let (doc, editor) = try openWindow("")
         defer { doc.close() }
         editor.window?.setFrameAutosaveName("")
@@ -240,30 +245,65 @@ final class EditTests: XCTestCase {
         XCTAssertTrue(view.tryToPerform(try XCTUnwrap(item.action), with: nil))
         XCTAssertTrue(editor.validateMenuItem(item))
         XCTAssertEqual(item.state, .on)
-        try assertCentered(view)
+        try assertLinePosition(view)
         XCTAssertFalse(doc.isDocumentEdited)
         let text = String(repeating: "Æble 🍎\r\n", count: 100)
         view.insertText(text, replacementRange: view.selectedRange())
-        try assertCentered(view)
+        try assertLinePosition(view)
         view.insertText("end", replacementRange: view.selectedRange())
-        try assertCentered(view)
+        try assertLinePosition(view)
         view.moveToBeginningOfDocument(nil)
-        try assertCentered(view)
+        try assertLinePosition(view)
         view.moveDown(nil)
-        try assertCentered(view)
+        try assertLinePosition(view)
         view.setSelectedRange(NSRange(location: 360, length: 0))
-        try assertCentered(view)
+        try assertLinePosition(view)
         editor.increaseTextZoom(nil)
-        try assertCentered(view)
+        try assertLinePosition(view)
         editor.window?.setContentSize(NSSize(width: 520, height: 381))
-        try assertCentered(view)
+        try assertLinePosition(view)
         editor.toggleTypewriterScrolling(nil)
         settleLayout()
         XCTAssertEqual(view.textContainerInset.height, 22)
         XCTAssertEqual(view.string, text + "end")
     }
 
+    func testTypewriterLinePositionSettingUpdatesOpenWindow() throws {
+        let prefs = Preferences.shared
+        let prior = prefs.typewriterLinePosition
+        defer { prefs.typewriterLinePosition = prior }
+        prefs.typewriterLinePosition = .middle
+        let (doc, editor) = try openWindow(String(repeating: "Line\n", count: 100))
+        defer { doc.close() }
+        let view = editor.textView
+        editor.toggleTypewriterScrolling(nil)
+        try assertLinePosition(view)
+
+        let settings = SettingsController()
+        let content = try XCTUnwrap(settings.window?.contentView as? NSStackView)
+        let popup = try XCTUnwrap(content.arrangedSubviews.compactMap { $0 as? NSStackView }
+            .flatMap(\.arrangedSubviews).compactMap { $0 as? NSPopUpButton }
+            .first { $0.itemTitles.contains("20% from Top") })
+        XCTAssertEqual(popup.titleOfSelectedItem, "Middle of Window")
+        popup.selectItem(withTitle: "20% from Top")
+        XCTAssertTrue(popup.sendAction(popup.action, to: popup.target))
+        XCTAssertEqual(Preferences().typewriterLinePosition, .topFifth)
+        try assertLinePosition(view, fraction: 0.2)
+        view.moveToEndOfDocument(nil)
+        try assertLinePosition(view, fraction: 0.2)
+        editor.window?.setFrameAutosaveName("")
+        editor.window?.setContentSize(NSSize(width: 520, height: 381))
+        try assertLinePosition(view, fraction: 0.2)
+        popup.selectItem(withTitle: "Middle of Window")
+        XCTAssertTrue(popup.sendAction(popup.action, to: popup.target))
+        try assertLinePosition(view)
+        XCTAssertFalse(doc.isDocumentEdited)
+    }
+
     func testTypewriterFollowsSoftWrapAndLeavesManualScrollAlone() throws {
+        let prior = Preferences.shared.typewriterLinePosition
+        defer { Preferences.shared.typewriterLinePosition = prior }
+        Preferences.shared.typewriterLinePosition = .middle
         let text = String(repeating: "a", count: 4000)
         let (doc, editor) = try openWindow(text)
         let (second, other) = try openWindow("Other")
@@ -275,14 +315,14 @@ final class EditTests: XCTestCase {
         let manager = try XCTUnwrap(view.layoutManager)
         let clip = try XCTUnwrap(view.enclosingScrollView?.contentView)
         editor.toggleTypewriterScrolling(nil)
-        try assertCentered(view)
+        try assertLinePosition(view)
         XCTAssertFalse(other.typewriterScrolling)
         var glyphs = NSRange()
         _ = manager.lineFragmentRect(forGlyphAt: 0, effectiveRange: &glyphs)
         let wrap = NSRange(location: NSMaxRange(glyphs), length: 0)
         for affinity in [NSSelectionAffinity.upstream, .downstream] {
             view.setSelectedRange(wrap, affinity: affinity, stillSelecting: false)
-            try assertCentered(view)
+            try assertLinePosition(view)
         }
         view.scroll(NSPoint(x: 0, y: 240))
         settleLayout()
@@ -291,14 +331,14 @@ final class EditTests: XCTestCase {
         settleLayout()
         XCTAssertEqual(clip.bounds.minY, 240, accuracy: 1)
         view.setSelectedRange(NSRange(location: 900, length: 0))
-        try assertCentered(view)
+        try assertLinePosition(view)
         editor.toggleWrap(nil)
         settleLayout()
         view.scroll(NSPoint(x: 280, y: clip.bounds.minY))
         let x = clip.bounds.minX
         XCTAssertGreaterThan(x, 0)
         view.setSelectedRange(NSRange(location: 901, length: 0))
-        try assertCentered(view)
+        try assertLinePosition(view)
         XCTAssertEqual(clip.bounds.minX, x, accuracy: 1)
         XCTAssertFalse(doc.isDocumentEdited)
         XCTAssertEqual(try doc.data(ofType: "public.plain-text"), Data(text.utf8))

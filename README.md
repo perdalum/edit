@@ -20,11 +20,15 @@ A preset selects the window’s monospaced font. **⇧⌘M** switches between th
 
 ### Keyboard sound
 
-Choose **Terminal Tick** for a short electronic click or **Mechanical** for separate key, Space, Return and Delete sounds. Adjust the volume and press **Test** to hear a sample. The setting applies to all document windows. Command and Control shortcuts, navigation keys and key repeats stay silent. The app handles key-down events only in its own editable document views. The five audio clips were synthesized for this experiment.
+In **Edit → Settings… → Keyboard Sound**, choose **Terminal Tick** for a short electronic click or **Mechanical** for a click that varies by key. In Mechanical mode, Space sounds slightly lower and longer than a regular key. Backspace and forward Delete sound slightly higher and shorter. Return has its own distinct sound.
+
+Adjust the volume and press **Test** to preview a regular keystroke. To compare the other sounds, type in an editable document. The setting applies to all document windows. Command and Control shortcuts, navigation keys and key repeats stay silent. All five sounds were synthesized for this experiment.
 
 ### Typewriter scrolling
 
-This window option keeps the visual line containing the insertion point in the middle of the editor. It follows soft wraps and adds enough space to center the first and last lines, including a blank line after Return. The extra space is purely visual. Scroll freely to read, then type or move the caret to resume centering. Selecting text, including an Option-drag block, suspends centering.
+Enable **View → Typewriter Scrolling** in each window where you want the active line to stay in place. Under **Edit → Settings… → Typewriter Scrolling**, set **Line position** to **Middle of Window** (the default) or **20% from Top** (around line 6 when 30 lines fit). Edit remembers your choice and applies it immediately to all windows using typewriter scrolling. The position adjusts as you resize the window.
+
+The editor follows soft wraps and adds space above and below the text so even the first line and a blank line after Return can reach the chosen position. The extra space is purely visual. Scroll freely to read, then type or move the caret to resume tracking. Selecting text, including an Option-drag block, suspends tracking.
 
 ## Editing
 

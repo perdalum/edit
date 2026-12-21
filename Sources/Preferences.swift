@@ -6,6 +6,13 @@ enum FontMode: String, CaseIterable {
     var other: Self { self == .monospaced ? .proportional : .monospaced }
 }
 
+enum TypewriterLinePosition: String, CaseIterable {
+    case middle, topFifth
+
+    var title: String { self == .middle ? "Middle of Window" : "20% from Top" }
+    var fraction: CGFloat { self == .middle ? 0.5 : 0.2 }
+}
+
 enum EditorTheme: String, CaseIterable {
     case system, light, dark
     var title: String { rawValue.capitalized }
@@ -20,6 +27,11 @@ final class Preferences {
     private let defaults: UserDefaults
     init(defaults: UserDefaults = .standard) { self.defaults = defaults }
     private func notify() { NotificationCenter.default.post(name: Self.changed, object: self) }
+
+    var typewriterLinePosition: TypewriterLinePosition {
+        get { TypewriterLinePosition(rawValue: defaults.string(forKey: "typewriterLinePosition") ?? "") ?? .middle }
+        set { defaults.set(newValue.rawValue, forKey: "typewriterLinePosition"); notify() }
+    }
 
     var keyboardSound: KeyboardSound {
         get { KeyboardSound(rawValue: defaults.string(forKey: "keyboardSound") ?? "") ?? .off }

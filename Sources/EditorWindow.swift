@@ -9,7 +9,7 @@ final class EditorTextView: NSTextView {
         trackingSelection = true
         super.mouseDown(with: event)
         trackingSelection = false
-        (delegate as? EditorWindowController)?.scheduleCentering()
+        (delegate as? EditorWindowController)?.scheduleTypewriterScroll()
     }
 
     override func keyDown(with event: NSEvent) {
@@ -51,7 +51,7 @@ final class EditorWindowController: NSWindowController, NSTextViewDelegate, NSTo
     private(set) var fullWidth = false
     private(set) var wrapsLines = true
     private(set) var typewriterScrolling = false
-    private var centeringPending = false
+    private var typewriterScrollPending = false
     private var loadingDocument = false
     private static let normalInset: CGFloat = 22
 
@@ -153,7 +153,7 @@ final class EditorWindowController: NSWindowController, NSTextViewDelegate, NSTo
         loadingDocument = true
         defer {
             loadingDocument = false
-            if !isReload { scheduleCentering() }
+            if !isReload { scheduleTypewriterScroll() }
         }
         if isReload {
             updateText(from: document.file.text)
@@ -216,30 +216,30 @@ final class EditorWindowController: NSWindowController, NSTextViewDelegate, NSTo
 
     func textDidChange(_ notification: Notification) {
         textDocument?.file.text = textView.string
-        scheduleCentering()
+        scheduleTypewriterScroll()
     }
 
-    func textViewDidChangeSelection(_ notification: Notification) { scheduleCentering() }
+    func textViewDidChangeSelection(_ notification: Notification) { scheduleTypewriterScroll() }
     func undoManager(for view: NSTextView) -> UndoManager? { textDocument?.undoManager }
 
     @objc func toggleTypewriterScrolling(_ sender: Any?) {
         typewriterScrolling.toggle()
-        if typewriterScrolling { scheduleCentering() }
+        if typewriterScrolling { scheduleTypewriterScroll() }
         else { setVerticalInset(Self.normalInset) }
         window?.invalidateRestorableState()
     }
 
-    @objc private func viewportResized() { scheduleCentering() }
+    @objc private func viewportResized() { scheduleTypewriterScroll() }
 
     // Defer until AppKit finishes selection tracking, wrapping and its own scroll-to-visible.
     // Scrolling alone never requests a correction, so the reader can browse away from the caret.
-    fileprivate func scheduleCentering() {
-        guard typewriterScrolling, !loadingDocument, !textView.trackingSelection, !centeringPending else { return }
-        centeringPending = true
+    fileprivate func scheduleTypewriterScroll() {
+        guard typewriterScrolling, !loadingDocument, !textView.trackingSelection, !typewriterScrollPending else { return }
+        typewriterScrollPending = true
         DispatchQueue.main.async { [weak self] in
             guard let self else { return }
-            self.centeringPending = false
-            self.centerInsertionLine()
+            self.typewriterScrollPending = false
+            self.positionInsertionLine()
         }
     }
 
@@ -253,10 +253,12 @@ final class EditorWindowController: NSWindowController, NSTextViewDelegate, NSTo
         textView.scroll(NSPoint(x: origin.x, y: origin.y + delta))
     }
 
-    private func centerInsertionLine() {
+    private func positionInsertionLine() {
         let clip = scroll.contentView
         guard typewriterScrolling, !textView.trackingSelection, clip.bounds.height > 0 else { return }
-        setVerticalInset(ceil(clip.bounds.height / 2))
+        let target = clip.bounds.height * preferences.typewriterLinePosition.fraction
+        // NSTextView uses the same inset at both ends. Leave enough room below the final line.
+        setVerticalInset(ceil(clip.bounds.height - target))
         let range = textView.selectedRange()
         guard range.length == 0, range.location <= storage.length, textView.selectedRanges.count == 1,
               !textView.hasMarkedText(), let layout = textView.layoutManager else { return }
@@ -277,7 +279,7 @@ final class EditorWindowController: NSWindowController, NSTextViewDelegate, NSTo
             let glyph = layout.glyphIndexForCharacter(at: character)
             row = layout.lineFragmentRect(forGlyphAt: glyph, effectiveRange: nil)
         }
-        let offset = row.midY + textView.textContainerOrigin.y - clip.bounds.midY
+        let offset = row.midY + textView.textContainerOrigin.y - (clip.bounds.minY + target)
         if abs(offset) > 0.5 {
             textView.scroll(NSPoint(x: clip.bounds.minX, y: clip.bounds.minY + offset))
         }
@@ -286,7 +288,7 @@ final class EditorWindowController: NSWindowController, NSTextViewDelegate, NSTo
     // Keep the same line under the pinch, or at the top of the viewport for menu commands.
     private func keepingPlace(near anchor: NSPoint? = nil, mapCharacter: (Int) -> Int = { $0 },
                               _ change: () -> Void) {
-        defer { scheduleCentering() }
+        defer { scheduleTypewriterScroll() }
         guard let layout = textView.layoutManager, let container = textView.textContainer,
               !textView.string.isEmpty else { change(); return }
         let origin = textView.textContainerOrigin

@@ -76,6 +76,21 @@ final class SettingsController: NSWindowController {
         let row = NSStackView(views: [sounds, NSTextField(labelWithString: "Volume"), volume, previewSound])
         content.addArrangedSubview(row)
         content.setCustomSpacing(16, after: row)
+
+        content.addArrangedSubview(heading("Typewriter Scrolling"))
+        let position = NSPopUpButton()
+        position.setAccessibilityLabel("Typewriter line position")
+        for choice in TypewriterLinePosition.allCases {
+            position.addItem(withTitle: choice.title)
+            position.lastItem?.representedObject = choice
+        }
+        position.selectItem(withTitle: prefs.typewriterLinePosition.title)
+        position.target = self
+        position.action = #selector(updateTypewriterPosition(_:))
+        let positionRow = NSStackView(views: [NSTextField(labelWithString: "Line position"), position])
+        content.addArrangedSubview(positionRow)
+        content.setCustomSpacing(16, after: positionRow)
+
         content.addArrangedSubview(heading("Editor Colors"))
         let cards = NSStackView()
         cards.spacing = 16
@@ -125,6 +140,12 @@ final class SettingsController: NSWindowController {
         let field = NSTextField(labelWithString: title)
         field.font = .boldSystemFont(ofSize: 13)
         return field
+    }
+
+    @objc private func updateTypewriterPosition(_ sender: NSPopUpButton) {
+        if let position = sender.selectedItem?.representedObject as? TypewriterLinePosition {
+            prefs.typewriterLinePosition = position
+        }
     }
 
     @objc private func updateSound(_ sender: NSControl) {

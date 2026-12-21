@@ -1,5 +1,15 @@
 # Changelog
 
+## Unreleased
+
+### Terminal typing
+
+- Added three terminal font presets under **View → Terminal Font**. Each window can use its own preset.
+- Added optional **Terminal Tick** and **Mechanical** keyboard sounds with a volume control and a preview. Sound is off by default.
+- Tuned the Mechanical Space and Backspace clicks to sound closer to a regular key and removed the second impact from Space. Forward Delete uses the Backspace sound.
+- Added **View → Typewriter Scrolling** for individual windows. The active line follows soft wraps and stays in place even at the beginning and end of a document.
+- Added a shared **Line position** setting for typewriter scrolling. Choose **Middle of Window** (the default) or **20% from Top**.
+
 ## 1.0.0 — 2026-12-20
 
 First release, tagged `version-1.0.0`.
