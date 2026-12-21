@@ -170,6 +170,185 @@ final class EditTests: XCTestCase {
         XCTAssertEqual(view.selectedRange(), range)
     }
 
+    func testDocumentTextIsVisibleWithAndWithoutInlineBookmarks() throws {
+        // Render the whole canvas. Checking the text view alone misses a sibling painting over it.
+        func visibleInk(in view: NSTextView) throws -> Int {
+            let canvas = try XCTUnwrap(view.window?.contentView)
+            let bitmap = try XCTUnwrap(canvas.bitmapImageRepForCachingDisplay(in: canvas.bounds))
+            canvas.cacheDisplay(in: canvas.bounds, to: bitmap)
+            let layout = try XCTUnwrap(view.layoutManager)
+            let container = try XCTUnwrap(view.textContainer)
+            // Exclude the caret, the margin, and the edges of the text.
+            let glyphs = layout.glyphRange(forCharacterRange: NSRange(location: view.string.utf16.count - 8, length: 6), actualCharacterRange: nil)
+            let rect = layout.boundingRect(forGlyphRange: glyphs, in: container)
+                .offsetBy(dx: view.textContainerOrigin.x, dy: view.textContainerOrigin.y)
+            let area = canvas.convert(rect, from: view).intersection(canvas.bounds)
+            guard !area.isEmpty else { return 0 }
+            let scale = CGFloat(bitmap.pixelsWide) / canvas.bounds.width
+            let background = try XCTUnwrap(view.backgroundColor.usingColorSpace(.sRGB))
+            var ink = 0
+            for y in Int((canvas.bounds.height - area.maxY) * scale)..<Int((canvas.bounds.height - area.minY) * scale) {
+                for x in Int(area.minX * scale)..<Int(area.maxX * scale) {
+                    guard let pixel = bitmap.colorAt(x: x, y: y)?.usingColorSpace(.sRGB) else { continue }
+                    let difference = abs(pixel.redComponent - background.redComponent)
+                        + abs(pixel.greenComponent - background.greenComponent)
+                        + abs(pixel.blueComponent - background.blueComponent)
+                    if difference > 0.15 { ink += 1 }
+                }
+            }
+            return ink
+        }
+
+        let prefs = Preferences.shared
+        let previous = prefs.theme
+        defer { prefs.theme = previous }
+        for theme in EditorTheme.allCases {
+            prefs.theme = theme
+            for typed in [false, true] {
+                let sample = "Visible text in Edit"
+                let (doc, editor) = try openWindow(typed ? "" : sample)
+                defer { doc.close() }
+                let view = editor.textView
+                editor.window?.setFrameAutosaveName("")
+                editor.window?.setContentSize(NSSize(width: 520, height: 340))
+                if typed { view.insertText(sample, replacementRange: view.selectedRange()) }
+                settleLayout()
+                XCTAssertGreaterThan(try visibleInk(in: view), 10, "\(theme), typed \(typed), no bookmark")
+                editor.toggleBookmark(nil)
+                settleLayout()
+                XCTAssertGreaterThan(try visibleInk(in: view), 10, "\(theme), typed \(typed), bookmarked")
+            }
+        }
+    }
+
+    func testBookmarkEditsAreUndoableAndPersistAsPlainText() throws {
+        let original = "First 🍎\r\n  Æble and tea\r\n"
+        let marked = "First 🍎\r\n🔖  Æble and tea\r\n"
+        let (doc, editor) = try openWindow(original)
+        defer { doc.close() }
+        let view = editor.textView
+        let menu = try XCTUnwrap(NSApp.mainMenu?.item(withTitle: "Bookmarks")?.submenu)
+        let toggle = try XCTUnwrap(menu.item(withTitle: "Toggle Bookmark"))
+        XCTAssertEqual(toggle.keyEquivalent, "b")
+        XCTAssertEqual(toggle.keyEquivalentModifierMask, [.command])
+        let selection = (original as NSString).range(of: "Æble")
+        view.setSelectedRange(selection)
+        let manager = try XCTUnwrap(doc.undoManager)
+        manager.groupsByEvent = false
+        manager.beginUndoGrouping()
+        XCTAssertTrue(view.tryToPerform(try XCTUnwrap(toggle.action), with: toggle))
+        manager.endUndoGrouping()
+        manager.groupsByEvent = true
+        XCTAssertEqual(view.string, marked)
+        XCTAssertEqual(view.selectedRange(), (marked as NSString).range(of: "Æble"))
+        XCTAssertTrue(editor.validateMenuItem(toggle))
+        XCTAssertEqual(toggle.state, .on)
+        settleLayout()
+        XCTAssertTrue(doc.isDocumentEdited)
+        let bytes = try doc.data(ofType: "public.plain-text")
+        XCTAssertEqual(bytes, Data(marked.utf8))
+        let reopened = PlainTextDocument()
+        defer { reopened.close() }
+        try reopened.read(from: bytes, ofType: "public.plain-text")
+        XCTAssertEqual(reopened.file.text, marked)
+        doc.undoManager?.undo()
+        XCTAssertEqual(view.string, original)
+        doc.undoManager?.redo()
+        XCTAssertEqual(view.string, marked)
+        view.setSelectedRange((marked as NSString).range(of: "🔖"))
+        editor.toggleBookmark(nil)
+        XCTAssertEqual(view.string, original)
+        XCTAssertEqual(view.selectedRange(), NSRange(location: "First 🍎\r\n".utf16.count, length: 0))
+        view.isEditable = false
+        XCTAssertFalse(editor.validateMenuItem(toggle))
+        editor.toggleBookmark(nil)
+        XCTAssertEqual(view.string, original)
+    }
+
+    func testBookmarkOnBlankLinesAndSoftWraps() throws {
+        let (doc, editor) = try openWindow("")
+        defer { doc.close() }
+        let view = editor.textView
+        editor.toggleBookmark(nil)
+        XCTAssertEqual(view.string, "🔖")
+        XCTAssertEqual(view.selectedRange(), NSRange(location: 2, length: 0))
+        editor.toggleBookmark(nil)
+        XCTAssertEqual(view.string, "")
+        let long = String(repeating: "abc ", count: 200)
+        view.insertText(long + "\n", replacementRange: view.selectedRange())
+        editor.toggleBookmark(nil)
+        XCTAssertEqual(view.string, long + "\n🔖")
+        view.setSelectedRange(NSRange(location: 700, length: 0))
+        editor.toggleBookmark(nil)
+        XCTAssertEqual(view.string, "🔖" + long + "\n🔖")
+        XCTAssertEqual(view.selectedRange(), NSRange(location: 702, length: 0))
+    }
+
+    func testBookmarkCommandsUseStandardFind() throws {
+        let find = NSPasteboard(name: .find)
+        let saved = (find.types ?? []).compactMap { type in find.data(forType: type).map { (type, $0) } }
+        defer {
+            find.clearContents()
+            for (type, data) in saved { find.setData(data, forType: type) }
+        }
+        let text = "First\n🔖Two\nA typed 🔖 here\n🔖End"
+        let (doc, editor) = try openWindow(text)
+        defer { doc.close() }
+        let view = editor.textView
+        let bar = try XCTUnwrap(NSApp.mainMenu)
+        let menu = try XCTUnwrap(bar.item(withTitle: "Bookmarks")?.submenu)
+        let next = try XCTUnwrap(menu.item(withTitle: "Next Bookmark"))
+        let previous = try XCTUnwrap(menu.item(withTitle: "Previous Bookmark"))
+        XCTAssertEqual(next.keyEquivalent, "k")
+        XCTAssertEqual(next.keyEquivalentModifierMask, [.command])
+        XCTAssertEqual(previous.keyEquivalent, "k")
+        XCTAssertEqual(previous.keyEquivalentModifierMask, [.command, .shift])
+        func perform(_ item: NSMenuItem) throws {
+            XCTAssertTrue(view.tryToPerform(try XCTUnwrap(item.action), with: item))
+            settleLayout()
+        }
+        let native = try XCTUnwrap(bar.items.compactMap(\.submenu).compactMap {
+            $0.item(withTitle: "Find")?.submenu?.item(withTitle: "Find Next")
+        }.first)
+        // Start with a different search already active in AppKit.
+        view.setSelectedRange((text as NSString).range(of: "End"))
+        let useSelection = NSMenuItem()
+        useSelection.tag = NSTextFinder.Action.setSearchString.rawValue
+        view.performTextFinderAction(useSelection)
+        view.setSelectedRange(NSRange(location: 0, length: 0))
+        try perform(native)
+        XCTAssertEqual(view.selectedRange(), (text as NSString).range(of: "End"))
+        view.setSelectedRange(NSRange(location: 0, length: 0))
+        try perform(next)
+        XCTAssertEqual(find.string(forType: .string), "🔖")
+        XCTAssertEqual(view.selectedRange(), (text as NSString).range(of: "🔖"))
+        try perform(native)
+        XCTAssertEqual(view.selectedRange().location, "First\n🔖Two\nA typed ".utf16.count)
+        try perform(previous)
+        XCTAssertEqual(view.selectedRange(), (text as NSString).range(of: "🔖"))
+        view.setSelectedRange((text as NSString).range(of: "End"))
+        view.performTextFinderAction(useSelection)
+        try perform(try XCTUnwrap(menu.item(withTitle: "Find Bookmarks…")))
+        let scroll = try XCTUnwrap(view.enclosingScrollView)
+        XCTAssertTrue(scroll.isFindBarVisible)
+        XCTAssertEqual(find.string(forType: .string), "🔖")
+        func searchText(in view: NSView) -> [String] {
+            if let field = view as? NSTextField { return [field.stringValue] }
+            if let field = view as? NSTextView { return [field.string] }
+            return view.subviews.flatMap(searchText)
+        }
+        let fields = searchText(in: try XCTUnwrap(scroll.findBarView))
+        XCTAssertTrue(fields.contains("🔖"), "Find bar fields: \(fields)")
+        view.setSelectedRange(NSRange(location: 0, length: 0))
+        try perform(next)
+        XCTAssertTrue(view.window?.firstResponder === view)
+        XCTAssertEqual(view.selectedRange(), (text as NSString).range(of: "🔖"))
+        try perform(native)
+        XCTAssertEqual(view.selectedRange().location, "First\n🔖Two\nA typed ".utf16.count)
+        XCTAssertEqual(view.string, text)
+        XCTAssertFalse(doc.isDocumentEdited)
+    }
+
     func testSelectionShortcutsExpandAndRetraceTheOriginalCaret() throws {
         let paragraph = "Hello! This is\na longer sentence. More?"
         let text = "Before.\n\n" + paragraph + "\n\nAfter."

@@ -34,6 +34,12 @@ Enable **View → Typewriter Scrolling** in each window where you want the activ
 
 The editor follows soft wraps and adds space above and below the text so even the first line and a blank line after Return can reach the chosen position. The extra space is purely visual. Scroll freely to read, then type or move the caret to resume tracking. Selecting text, including an Option-drag block, suspends tracking.
 
+## Bookmarks
+
+Press **⌘B** to insert `🔖` as the first character of the current line, before any indentation. Press **⌘B** again on that line to remove it. Both edits support Undo. The glyph is ordinary text, so it travels with the file when you save, copy or share it. Use a Unicode encoding such as UTF-8 to save emoji.
+
+Choose **Bookmarks → Find Bookmarks…** to open the standard Find bar with `🔖` as the search term. **⌘K** and **⇧⌘K** search forward and backward for that glyph anywhere in the document, including markers you typed yourself. Continue the search with **⌘G** or **⇧⌘G**.
+
 ## Editing
 
 Press **Control–Period** repeatedly to select the word at the caret, then its sentence, then its paragraph. **Shift–Control–Period** retraces those steps back to the original caret or selection. You can also use **Edit → Expand Selection** and **Edit → Shrink Selection**. Identical ranges count as one step.
@@ -51,6 +57,8 @@ The editor theme applies across windows. Keyboard sound and typewriter scrolling
 | --- | --- |
 | Expand selection | ⌃. |
 | Shrink selection | ⇧⌃. |
+| Toggle 🔖 at the start of the line | ⌘B |
+| Next or previous bookmark | ⌘K or ⇧⌘K |
 | Switch between proportional and monospaced fonts | ⇧⌘M |
 | Cycle through System, Light, and Dark | ⇧⌘L |
 | Zoom in or out | ⌘+ or ⌘−, or pinch on the trackpad |

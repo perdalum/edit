@@ -630,6 +630,9 @@ final class EditorWindowController: NSWindowController, NSTextViewDelegate, NSTo
 
     func validateMenuItem(_ item: NSMenuItem) -> Bool {
         switch item.action {
+        case #selector(toggleBookmark(_:)):
+            item.state = bookmarkRange.length > 0 ? .on : .off
+            return canToggleBookmark
         case #selector(increaseTextZoom(_:)): return textZoom < Self.zoomSteps.last!
         case #selector(decreaseTextZoom(_:)): return textZoom > Self.zoomSteps.first!
         case #selector(chooseTextZoom(_:)): item.state = CGFloat(item.tag) / 100 == textZoom ? .on : .off

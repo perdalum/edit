@@ -1,9 +1,12 @@
 # Changelog
 
-## Unreleased
+## 1.1.0 — 2026-12-21
+
+Tagged `version-1.1.0`.
 
 ### Editing
 
+- Added inline bookmarks. **⌘B** toggles `🔖` at the start of a line. **⌘K** and **⇧⌘K** use standard Find to search for the glyph in either direction.
 - Added **Expand Selection** (⌃.) and **Shrink Selection** (⇧⌃.) to step from word to sentence to paragraph and back to the original selection. Blank lines separate paragraphs.
 
 ### Terminal typing

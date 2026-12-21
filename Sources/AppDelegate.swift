@@ -175,6 +175,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         add(view, "Customize Toolbar…", "runToolbarCustomizationPalette:")
         add(view, "Enter Full Screen", "toggleFullScreen:", "f", [.control, .command])
 
+        let bookmarks = submenu("Bookmarks", in: bar)
+        add(bookmarks, "Toggle Bookmark", "toggleBookmark:", "b")
+        bookmarks.addItem(.separator())
+        add(bookmarks, "Find Bookmarks…", "findBookmarks:")
+        add(bookmarks, "Next Bookmark", "nextBookmark:", "k")
+        add(bookmarks, "Previous Bookmark", "previousBookmark:", "k", [.command, .shift])
+
         let window = submenu("Window", in: bar)
         add(window, "Minimize", "performMiniaturize:", "m")
         add(window, "Zoom", "performZoom:")
