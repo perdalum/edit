@@ -2,6 +2,35 @@ import AppKit
 
 final class EditorTextView: NSTextView {
     var newline = "\n"
+    private var selectionSteps: [NSRange] = []
+
+    fileprivate func resetSelectionSteps() { selectionSteps.removeAll() }
+
+    @objc func expandSelection(_ sender: Any?) { stepSelection(by: 1) }
+    @objc func shrinkSelection(_ sender: Any?) { stepSelection(by: -1) }
+
+    private func stepSelection(by direction: Int) {
+        guard !hasMarkedText(), !trackingSelection, selectedRanges.count == 1 else { return }
+        let current = selectedRange()
+        var steps = selectionSteps
+        if steps.isEmpty && direction > 0 {
+            steps = SelectionExpansion.steps(in: string as NSString, from: current)
+        }
+        guard let index = steps.firstIndex(of: current), steps.indices.contains(index + direction) else { return }
+        let next = steps[index + direction]
+        setSelectedRange(next)
+        // Setting the selection synchronously sends the same delegate callback as a manual change.
+        selectionSteps = steps
+        scrollRangeToVisible(next)
+    }
+
+    func handleSelectionShortcut(_ event: NSEvent) -> Bool {
+        let flags = event.modifierFlags.intersection([.command, .shift, .option, .control, .function])
+        guard event.type == .keyDown, flags == [.control] || flags == [.control, .shift],
+              event.characters(byApplyingModifiers: []) == "." else { return false }
+        stepSelection(by: flags.contains(.shift) ? -1 : 1)
+        return true
+    }
 
     private(set) var trackingSelection = false
 
@@ -13,6 +42,7 @@ final class EditorTextView: NSTextView {
     }
 
     override func keyDown(with event: NSEvent) {
+        if handleSelectionShortcut(event) { return }
         let prefs = Preferences.shared
         if isEditable, let sample = prefs.keyboardSound.sample(for: event) {
             KeyboardPlayer.shared.play(sample, volume: prefs.keyboardVolume)
@@ -153,6 +183,7 @@ final class EditorWindowController: NSWindowController, NSTextViewDelegate, NSTo
     required init?(coder: NSCoder) { fatalError("Document windows are constructed by PlainTextDocument") }
 
     func loadDocument(_ document: PlainTextDocument, isReload: Bool = false) {
+        textView.resetSelectionSteps()
         loadingDocument = true
         defer {
             loadingDocument = false
@@ -218,11 +249,15 @@ final class EditorWindowController: NSWindowController, NSTextViewDelegate, NSTo
     }
 
     func textDidChange(_ notification: Notification) {
+        textView.resetSelectionSteps()
         textDocument?.file.text = textView.string
         scheduleTypewriterScroll()
     }
 
-    func textViewDidChangeSelection(_ notification: Notification) { scheduleTypewriterScroll() }
+    func textViewDidChangeSelection(_ notification: Notification) {
+        textView.resetSelectionSteps()
+        scheduleTypewriterScroll()
+    }
     func undoManager(for view: NSTextView) -> UndoManager? { textDocument?.undoManager }
 
     @objc func toggleTypewriterScrolling(_ sender: Any?) {

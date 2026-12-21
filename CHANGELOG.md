@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Editing
+
+- Added **Expand Selection** (⌃.) and **Shrink Selection** (⇧⌃.) to step from word to sentence to paragraph and back to the original selection. Blank lines separate paragraphs.
+
 ### Terminal typing
 
 - Gave Light and Dark independent fonts, sizes and default font modes. Light starts with Courier at 18 pt and Dark with Glass TTY VT220 at 20 pt. System follows macOS appearance.

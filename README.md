@@ -36,6 +36,11 @@ The editor follows soft wraps and adds space above and below the text so even th
 
 ## Editing
 
+Press **Control–Period** repeatedly to select the word at the caret, then its sentence, then its paragraph. **Shift–Control–Period** retraces those steps back to the original caret or selection. You can also use **Edit → Expand Selection** and **Edit → Shrink Selection**. Identical ranges count as one step.
+
+- A sentence ends at a period, question mark, exclamation mark or ellipsis followed by whitespace or the end of the paragraph. Closing quotes and brackets stay selected. Edit skips decimal points and common abbreviations such as `Dr.` and `f.eks.`. The end of a paragraph also ends an unfinished sentence.
+- A paragraph is a block of text between blank lines or document edges. A line containing only spaces or tabs counts as blank. A single line break stays inside the paragraph and can occur mid-sentence.
+
 Hold **Option** and drag across several lines to select a rectangular block. The selection follows the visible width of the text in either font mode. Switch to a monospaced font to line up character columns.
 
 Each window has its own font mode, zoom, line wrapping, and full-screen text width. Resize a window to change the available writing space. In full screen, use **View → Text Width** to adjust the centered column or choose **Use Full Width**.
@@ -44,6 +49,8 @@ The editor theme applies across windows. Keyboard sound and typewriter scrolling
 
 | Action | Shortcut or gesture |
 | --- | --- |
+| Expand selection | ⌃. |
+| Shrink selection | ⇧⌃. |
 | Switch between proportional and monospaced fonts | ⇧⌘M |
 | Cycle through System, Light, and Dark | ⇧⌘L |
 | Zoom in or out | ⌘+ or ⌘−, or pinch on the trackpad |

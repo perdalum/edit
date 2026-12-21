@@ -170,6 +170,73 @@ final class EditTests: XCTestCase {
         XCTAssertEqual(view.selectedRange(), range)
     }
 
+    func testSelectionShortcutsExpandAndRetraceTheOriginalCaret() throws {
+        let paragraph = "Hello! This is\na longer sentence. More?"
+        let text = "Before.\n\n" + paragraph + "\n\nAfter."
+        let (doc, editor) = try openWindow(text)
+        defer { doc.close() }
+        let view = editor.textView
+        let window = try XCTUnwrap(editor.window)
+        let bar = try XCTUnwrap(NSApp.mainMenu)
+        let menu = try XCTUnwrap(bar.items.compactMap(\.submenu).first { $0.item(withTitle: "Select All") != nil })
+        let expand = try XCTUnwrap(menu.item(withTitle: "Expand Selection"))
+        let shrink = try XCTUnwrap(menu.item(withTitle: "Shrink Selection"))
+        XCTAssertEqual(expand.keyEquivalent, ".")
+        XCTAssertEqual(expand.keyEquivalentModifierMask, [.control])
+        XCTAssertEqual(shrink.keyEquivalent, ".")
+        XCTAssertEqual(shrink.keyEquivalentModifierMask, [.control, .shift])
+        func press(_ backwards: Bool) throws {
+            let flags: NSEvent.ModifierFlags = backwards ? [.shift, .control] : [.control]
+            let key = backwards ? ":" : "."
+            let event = try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: flags,
+                timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+                context: nil, characters: key, charactersIgnoringModifiers: key, isARepeat: false, keyCode: 47))
+            XCTAssertTrue(bar.performKeyEquivalent(with: event))
+            settleLayout()
+        }
+        let source = text as NSString
+        let caret = NSRange(location: source.range(of: "longer").location + 3, length: 0)
+        view.setSelectedRange(caret)
+        for expected in ["longer", "This is\na longer sentence.", paragraph, paragraph] {
+            try press(false)
+            XCTAssertEqual(view.selectedRange(), source.range(of: expected))
+        }
+        for expected in ["This is\na longer sentence.", "longer"] {
+            try press(true)
+            XCTAssertEqual(view.selectedRange(), source.range(of: expected))
+        }
+        try press(true)
+        XCTAssertEqual(view.selectedRange(), caret)
+        try press(true)
+        XCTAssertEqual(view.selectedRange(), caret)
+        XCTAssertFalse(doc.isDocumentEdited)
+        XCTAssertEqual(view.string, text)
+    }
+
+    func testSelectionHistoryResetsOnManualSelectionAndEdits() throws {
+        let text: NSString = "One. Two words! Three."
+        let (doc, editor) = try openWindow(text as String)
+        defer { doc.close() }
+        let view = editor.textView
+        view.setSelectedRange(text.range(of: "wo"))
+        view.expandSelection(nil)
+        XCTAssertEqual(view.selectedRange(), text.range(of: "Two"))
+        view.shrinkSelection(nil)
+        XCTAssertEqual(view.selectedRange(), text.range(of: "wo"))
+        view.expandSelection(nil)
+        view.setSelectedRange(text.range(of: "Three"))
+        view.shrinkSelection(nil)
+        XCTAssertEqual(view.selectedRange(), text.range(of: "Three"))
+        view.expandSelection(nil)
+        XCTAssertEqual(view.selectedRange(), text.range(of: "Three."))
+        view.insertText("Four!", replacementRange: view.selectedRange())
+        let afterEdit = view.selectedRange()
+        view.shrinkSelection(nil)
+        XCTAssertEqual(view.selectedRange(), afterEdit)
+        view.expandSelection(nil)
+        XCTAssertEqual(view.selectedRange(), (view.string as NSString).range(of: "Four"))
+    }
+
     func testNativeHelpMenuSearch() throws {
         let bar = try XCTUnwrap(NSApp.mainMenu)
         let help = try XCTUnwrap(bar.item(withTitle: "Help")?.submenu)

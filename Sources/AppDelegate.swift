@@ -2,6 +2,9 @@ import AppKit
 
 private final class EditMenuBar: NSMenu {
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
+        // Shift-Period can produce ":" or ">" depending on the keyboard layout.
+        if let editor = (event.window ?? NSApp.keyWindow)?.firstResponder as? EditorTextView,
+           editor.handleSelectionShortcut(event) { return true }
         if super.performKeyEquivalent(with: event) { return true }
         // The shifted character on the 7 key varies with the keyboard layout.
         let modifiers = event.modifierFlags.intersection([.command, .shift, .option, .control, .function])
@@ -114,6 +117,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         add(edit, "Paste", "paste:", "v")
         add(edit, "Delete", "delete:")
         add(edit, "Select All", "selectAll:", "a")
+        add(edit, "Expand Selection", "expandSelection:", ".", [.control])
+        add(edit, "Shrink Selection", "shrinkSelection:", ".", [.control, .shift])
         edit.addItem(.separator())
         let find = submenu("Find", in: edit)
         func findItem(_ title: String, _ action: NSTextFinder.Action, _ key: String, _ flags: Flags = [.command]) {
